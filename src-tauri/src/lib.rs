@@ -1754,6 +1754,11 @@ async fn configure_sendspin_for_session(
 
 /// Build a WebSocket URL for Sendspin from an HTTP(S) server base URL
 fn build_sendspin_ws_url(server_base_url: &str) -> String {
+    server_ws_url(server_base_url, "/sendspin")
+}
+
+/// Build a WebSocket URL for a route on the server from its HTTP(S) base URL
+fn server_ws_url(server_base_url: &str, path: &str) -> String {
     let trimmed_url = server_base_url.trim_end_matches('/');
     let lower_url = trimmed_url.to_ascii_lowercase();
 
@@ -1765,7 +1770,7 @@ fn build_sendspin_ws_url(server_base_url: &str) -> String {
         ("ws", trimmed_url)
     };
 
-    format!("{}://{}/sendspin", ws_scheme, url_without_scheme)
+    format!("{}://{}{}", ws_scheme, url_without_scheme, path)
 }
 
 /// Strip common local network suffixes from a hostname
