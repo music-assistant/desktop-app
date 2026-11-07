@@ -37,7 +37,10 @@
     "allow-get-sendspin-status",
     "allow-sendspin-command",
     "allow-get-sendspin-player-id",
-    "allow-configure-sendspin"
+    "allow-configure-sendspin",
+    "allow-list-audio-inputs",
+    "allow-start-room-correction-capture",
+    "allow-stop-room-correction-capture"
   ],
   "remote": {
     "urls": ["http://*:*", "https://*:*"]

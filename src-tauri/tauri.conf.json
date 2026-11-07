@@ -38,6 +38,9 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "macOS": {
+      "entitlements": "macos/hardened-runtime.entitlements"
+    },
     "windows": {
       "nsis": {
         "installerHooks": "./windows/hooks.nsi"

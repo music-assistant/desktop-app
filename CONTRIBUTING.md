@@ -22,6 +22,7 @@ desktop-app
     ├── Cargo.lock
     ├── Cargo.toml - Rust dependencies
     ├── Entitlements.plist - Entitlements file for macOS builds
+    ├── macos/hardened-runtime.entitlements - Entitlements of the signed macOS app
     ├── icons - Application icons for various platforms
     ├── resources - HTML resources for settings/login pages
     ├── src - Tauri backend source code
@@ -35,6 +36,7 @@ desktop-app
     │   ├── now_playing.rs - Now-playing state management
     │   ├── discord_rpc.rs - Discord Rich Presence integration
     │   ├── mdns_discovery.rs - Server discovery via mDNS
+    │   ├── room_correction.rs - Microphone recording for room correction
     │   └── settings.rs - Settings management
     ├── target - Build output folder
     └── tauri.conf.json - Tauri configuration
@@ -47,6 +49,7 @@ The desktop app provides these native features on top of the web frontend:
 - **Sendspin Audio Client**: Native bit-perfect audio playback via the Sendspin protocol with audio device selection
 - **System Media Controls**: Integrates with macOS Control Center, Windows Media Controls, and Linux MPRIS
 - **Discord Rich Presence**: Shows currently playing track on Discord
+- **Room Correction Recording**: Streams a microphone or audio interface input to the server to measure a room
 - **Server Discovery**: Automatic discovery of Music Assistant servers via mDNS
 - **System Tray**: Background operation with tray icon and playback controls
 

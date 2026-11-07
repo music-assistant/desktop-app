@@ -40,6 +40,9 @@ fn main() {
             "sendspin_command",
             "get_sendspin_player_id",
             "configure_sendspin",
+            "list_audio_inputs",
+            "start_room_correction_capture",
+            "stop_room_correction_capture",
         ]),
     ))
     .expect("failed to run tauri-build");
