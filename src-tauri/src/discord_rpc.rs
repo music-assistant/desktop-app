@@ -6,7 +6,7 @@ use discord_rich_presence::{
     DiscordIpc, DiscordIpcClient,
 };
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -36,6 +36,7 @@ const OPCODE_FRAME: u32 = 1;
 const OPCODE_CLOSE: u32 = 2;
 const OPCODE_PING: u32 = 3;
 const OPCODE_PONG: u8 = 4;
+const SET_ACTIVITY: &str = "SET_ACTIVITY";
 
 /// Sender used to nudge the worker thread (e.g. when the user toggles the
 /// Discord Rich Presence setting) so it re-evaluates the current state
@@ -113,7 +114,7 @@ fn run_worker(rx: &Receiver<NowPlaying>) {
             continue;
         }
 
-        if apply_with_reconnect(&mut client, desired.as_ref()) {
+        if apply_with_reconnect(&mut client, desired.as_ref(), connect_client) {
             last_applied = Some(fingerprint);
         } else {
             // Retry on the next update or periodic wake-up
@@ -122,9 +123,10 @@ fn run_worker(rx: &Receiver<NowPlaying>) {
     }
 }
 
-fn apply_with_reconnect(
-    client_slot: &mut Option<DiscordIpcClient>,
+fn apply_with_reconnect<C: DiscordIpc>(
+    client_slot: &mut Option<C>,
     desired: Option<&ActivityFields>,
+    mut connect: impl FnMut() -> Option<C>,
 ) -> bool {
     for attempt in 0..2u8 {
         if client_slot.is_none() {
@@ -132,13 +134,13 @@ fn apply_with_reconnect(
             if desired.is_none() {
                 return true;
             }
-            *client_slot = connect_client();
+            *client_slot = connect();
         }
         let Some(client) = client_slot.as_mut() else {
             return false;
         };
         match apply_activity(client, desired) {
-            Ok(()) => return true,
+            Ok(applied) => return applied,
             Err(err) => {
                 // Connection-level failure (Discord quit or restarted):
                 // drop the client and retry once with a fresh connection.
@@ -170,28 +172,19 @@ fn connect_client() -> Option<DiscordIpcClient> {
     }
 }
 
-/// Push the desired activity (or clear it) over an established connection.
-///
-/// `SET_ACTIVITY` can be rejected by Discord as a whole (observed as
-/// `"Unknown Error" (code 1000)`, e.g. for image URLs its media proxy cannot
-/// use). The library never reads those responses, so we check them ourselves
-/// and fall back to progressively simpler payloads instead of silently showing
-/// nothing.
-///
-/// Returns `Err` only for connection-level failures.
+/// Returns whether Discord accepted the update, or an IPC error.
 fn apply_activity(
-    client: &mut DiscordIpcClient,
+    client: &mut impl DiscordIpc,
     desired: Option<&ActivityFields>,
-) -> Result<(), DiscordError> {
+) -> Result<bool, DiscordError> {
     let Some(fields) = desired else {
-        client.clear_activity()?;
-        let response = recv_command_response(client)?;
+        let response = send_activity(client, None)?;
         if let Some((code, message)) = response_error(&response) {
             log::warn!("[Discord] Failed to clear activity: {message} (code {code})");
-        } else {
-            log::debug!("[Discord] Cleared activity");
+            return Ok(false);
         }
-        return Ok(());
+        log::debug!("[Discord] Cleared activity");
+        return Ok(true);
     };
 
     // Full payload first, then progressively simpler fallbacks.
@@ -205,9 +198,9 @@ fn apply_activity(
         &[PayloadVariant::NoAssets, PayloadVariant::Minimal]
     };
 
+    let mut artwork_payload_rejected = false;
     for variant in variants {
-        client.set_activity(build_activity(fields, *variant))?;
-        let response = recv_command_response(client)?;
+        let response = send_activity(client, Some(build_activity(fields, *variant)))?;
         match response_error(&response) {
             None => {
                 log::debug!(
@@ -215,25 +208,49 @@ fn apply_activity(
                     fields.details,
                     fields.state
                 );
-                return Ok(());
+                if artwork_payload_rejected {
+                    log::info!("[Discord] Activity accepted without artwork");
+                }
+                return Ok(true);
             }
             Some((code, message)) => {
-                log::warn!(
-                    "[Discord] SET_ACTIVITY rejected ({variant:?} payload): {message} (code {code})"
-                );
+                if let (PayloadVariant::Full, Some(url)) = (variant, fields.image_url.as_deref()) {
+                    artwork_payload_rejected = true;
+                    log::warn!("[Discord] SET_ACTIVITY rejected the payload containing artwork {url:?} (code {code}); trying without artwork");
+                } else {
+                    log::warn!("[Discord] SET_ACTIVITY rejected ({variant:?} payload): {message} (code {code})");
+                }
             }
         }
     }
 
-    log::warn!("[Discord] All activity payload variants rejected; giving up until state changes");
-    Ok(())
+    log::warn!("[Discord] All activity payload variants rejected; will retry later");
+    Ok(false)
 }
 
-fn recv_command_response(client: &mut DiscordIpcClient) -> Result<Value, DiscordError> {
+fn send_activity(
+    client: &mut impl DiscordIpc,
+    activity: Option<activity::Activity<'_>>,
+) -> Result<Value, DiscordError> {
+    // The library's activity helpers generate a nonce but don't expose it.
+    let nonce = uuid::Uuid::new_v4().to_string();
+    client.send(
+        json!({"cmd": SET_ACTIVITY, "args": {"pid": std::process::id(), "activity": activity}, "nonce": nonce}),
+        OPCODE_FRAME as u8,
+    )?;
+    recv_command_response(client, &nonce)
+}
+
+fn recv_command_response(client: &mut impl DiscordIpc, nonce: &str) -> Result<Value, DiscordError> {
     loop {
         let (opcode, payload) = client.recv()?;
         match opcode {
-            OPCODE_FRAME => return Ok(payload),
+            OPCODE_FRAME
+                if payload.get("cmd").and_then(Value::as_str) == Some(SET_ACTIVITY)
+                    && payload.get("nonce").and_then(Value::as_str) == Some(nonce) =>
+            {
+                return Ok(payload);
+            }
             OPCODE_PING => client.send(payload, OPCODE_PONG)?,
             OPCODE_CLOSE => return Err(DiscordError::NotConnected),
             _ => {}
@@ -488,10 +505,16 @@ fn state_fingerprint(np: &NowPlaying, enabled: bool, image_url: Option<&str>) ->
 
 fn public_artwork_url_from_queue(queue: MaPlayerQueue) -> Option<String> {
     let image = queue.current_item?.image?;
+    let path = image.path.as_deref()?;
     if !image.remotely_accessible {
+        log::info!("[Discord] Skipping artwork {path:?}: Music Assistant marks it as not remotely accessible");
         return None;
     }
-    image.path.as_deref().and_then(sanitize_image_url)
+    let url = sanitize_image_url(path);
+    if url.is_none() {
+        log::info!("[Discord] Skipping artwork {path:?}: it does not meet the Companion's HTTPS URL requirements for Discord");
+    }
+    url
 }
 
 fn public_artwork_url_from_api_response(response_body: &str) -> Result<Option<String>, String> {
@@ -568,6 +591,124 @@ fn calculate_discord_timestamps(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
+
+    #[derive(Default)]
+    struct ScriptedIpc {
+        sent: Vec<(u8, Value)>,
+        replies: VecDeque<(u32, Value)>,
+    }
+
+    impl DiscordIpc for ScriptedIpc {
+        fn send(&mut self, data: Value, opcode: u8) -> Result<(), DiscordError> {
+            self.sent.push((opcode, data));
+            Ok(())
+        }
+
+        fn recv(&mut self) -> Result<(u32, Value), DiscordError> {
+            let (opcode, mut data) = self.replies.pop_front().expect("unexpected read");
+            if data["nonce"] == "$echo" {
+                data["nonce"] = self.sent.last().unwrap().1["nonce"].clone();
+            }
+            Ok((opcode, data))
+        }
+
+        fn get_client_id(&self) -> &str {
+            unreachable!()
+        }
+        fn connect_ipc(&mut self) -> Result<(), DiscordError> {
+            unreachable!()
+        }
+        fn read(&mut self, _: &mut [u8]) -> Result<(), DiscordError> {
+            unreachable!()
+        }
+        fn write(&mut self, _: &[u8]) -> Result<(), DiscordError> {
+            unreachable!()
+        }
+        fn close(&mut self) -> Result<(), DiscordError> {
+            unreachable!()
+        }
+    }
+
+    fn reply(rejected: bool) -> (u32, Value) {
+        let evt = rejected.then_some("ERROR");
+        (
+            OPCODE_FRAME,
+            json!({"cmd": SET_ACTIVITY, "nonce": "$echo", "evt": evt}),
+        )
+    }
+
+    #[test]
+    fn ignores_unrelated_frames_and_answers_ping_before_matching_reply() {
+        let mut client = ScriptedIpc {
+            replies: [
+                (OPCODE_FRAME, json!({"cmd": "DISPATCH", "evt": "READY"})),
+                (OPCODE_FRAME, json!({"cmd": SET_ACTIVITY, "nonce": "older"})),
+                (
+                    OPCODE_FRAME,
+                    json!({"cmd": "AUTHORIZE", "nonce": "current"}),
+                ),
+                (OPCODE_PING, json!(42)),
+                (
+                    OPCODE_FRAME,
+                    json!({"cmd": SET_ACTIVITY, "nonce": "current", "evt": "ERROR"}),
+                ),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let response = recv_command_response(&mut client, "current").unwrap();
+        assert!(response_error(&response).is_some());
+        assert_eq!(client.sent, [(OPCODE_PONG, json!(42))]);
+    }
+
+    #[test]
+    fn rejected_activity_stays_retryable_on_the_same_connection() {
+        let mut client = Some(ScriptedIpc {
+            replies: [reply(true), reply(true), reply(true), reply(false)].into(),
+            ..Default::default()
+        });
+        let fields = ActivityFields {
+            details: "Track".into(),
+            state: "Artist".into(),
+            large_text: None,
+            image_url: Some("https://example.com/cover.jpg".into()),
+            start_ms: 42,
+            end_ms: None,
+            button_label: "Download companion".into(),
+        };
+        let connect = || panic!("Discord rejection must not reconnect");
+        assert!(!apply_with_reconnect(&mut client, Some(&fields), connect));
+        assert_eq!(client.as_ref().unwrap().sent.len(), 3);
+        assert!(apply_with_reconnect(&mut client, Some(&fields), connect));
+        let sent = client.unwrap().sent;
+        assert_eq!(sent.len(), 4);
+        assert!(sent[0].1.pointer("/args/activity/assets").is_some());
+        assert!(sent[1].1.pointer("/args/activity/assets").is_none());
+        assert!(sent[2].1.pointer("/args/activity/buttons").is_none());
+        let mut nonces = std::collections::HashSet::new();
+        for (opcode, request) in &sent {
+            assert_eq!(u32::from(*opcode), OPCODE_FRAME);
+            assert_eq!(request["cmd"], SET_ACTIVITY);
+            assert_eq!(request["args"]["pid"], std::process::id());
+            assert!(nonces.insert(request["nonce"].as_str().unwrap()));
+        }
+    }
+
+    #[test]
+    fn rejected_clear_stays_retryable_on_the_same_connection() {
+        let mut client = Some(ScriptedIpc {
+            replies: [reply(true), reply(false)].into(),
+            ..Default::default()
+        });
+        let connect = || panic!("Discord rejection must not reconnect");
+        assert!(!apply_with_reconnect(&mut client, None, connect));
+        assert!(apply_with_reconnect(&mut client, None, connect));
+        let sent = client.unwrap().sent;
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].1.pointer("/args/activity"), Some(&Value::Null));
+        assert_ne!(sent[0].1["nonce"], sent[1].1["nonce"]);
+    }
 
     #[test]
     fn test_calculate_discord_timestamps() {
