@@ -823,7 +823,12 @@ fn show_app_window(app: &tauri::AppHandle) -> Result<(), String> {
         let _ = window.unminimize();
         let _ = window.show();
         if let Some(position) = take_hidden_window_position() {
-            let _ = window.set_position(position);
+            // Moving a maximized window on Windows restores it to its normal size.
+            if matches!(window.is_maximized(), Ok(false))
+                && matches!(window.is_fullscreen(), Ok(false))
+            {
+                let _ = window.set_position(position);
+            }
         }
         let _ = window.set_focus();
     } else {
