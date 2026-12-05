@@ -28,6 +28,12 @@ pub enum TrayIconTheme {
     Dark,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SavedServer {
+    pub url: String,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -38,6 +44,7 @@ pub struct Settings {
     // Last connected server (HTTP URL for launcher to reconnect)
     pub last_server_url: Option<String>,
     pub last_server_name: Option<String>,
+    pub saved_servers: Vec<SavedServer>,
     // Sendspin/audio settings
     pub sendspin_enabled: bool,
     pub sendspin_player_id: Option<String>,
@@ -68,6 +75,174 @@ pub struct Settings {
     // Whether very verbose trace logging is enabled. Only effective when debug logging is enabled.
     pub trace_logging: bool,
     pub skipped_update_version: Option<String>,
+}
+
+pub fn canonical_server_url(raw: &str) -> Option<String> {
+    let mut url = tauri::Url::parse(raw).ok()?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    if !url.path().ends_with('/') {
+        url.set_path(&format!("{}/", url.path()));
+    }
+    Some(url.to_string())
+}
+
+pub fn save_connected_server(settings: &mut Settings, url: &str, name: Option<&str>) {
+    let Some(url) = canonical_server_url(url) else {
+        return;
+    };
+    let name = name.map(str::trim).filter(|name| !name.is_empty());
+    if let Some(server) = settings
+        .saved_servers
+        .iter_mut()
+        .find(|server| canonical_server_url(&server.url).as_deref() == Some(&url))
+    {
+        server.url = url;
+        if let Some(name) = name {
+            name.clone_into(&mut server.name);
+        }
+    } else {
+        let name = name.unwrap_or(&url).to_owned();
+        settings.saved_servers.push(SavedServer { url, name });
+    }
+}
+
+fn migrate_last_server(settings: &mut Settings) {
+    if let Some(url) = settings
+        .last_server_url
+        .as_deref()
+        .and_then(canonical_server_url)
+    {
+        if !settings
+            .saved_servers
+            .iter()
+            .any(|server| canonical_server_url(&server.url).as_deref() == Some(&url))
+        {
+            let name = settings.last_server_name.clone();
+            save_connected_server(settings, &url, name.as_deref());
+        }
+    }
+}
+
+pub fn remove_saved_server_entry(settings: &mut Settings, url: &str) {
+    let canonical = canonical_server_url(url);
+    let matches = |stored: &str| {
+        stored == url
+            || canonical
+                .as_ref()
+                .is_some_and(|canonical| canonical_server_url(stored).as_ref() == Some(canonical))
+    };
+    settings
+        .saved_servers
+        .retain(|server| !matches(&server.url));
+    if settings.last_server_url.as_deref().is_some_and(matches) {
+        settings.last_server_url = None;
+        settings.last_server_name = None;
+    }
+}
+
+#[cfg(test)]
+mod saved_server_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_selection_migrates_once_and_survives_pointer_clear() {
+        let mut settings = Settings {
+            last_server_url: Some("https://music.example/music".into()),
+            last_server_name: Some("Home".into()),
+            ..Settings::default()
+        };
+        migrate_last_server(&mut settings);
+        migrate_last_server(&mut settings);
+        settings.last_server_url = None;
+        settings.last_server_name = None;
+        assert_eq!(
+            settings.saved_servers,
+            vec![SavedServer {
+                url: "https://music.example/music/".into(),
+                name: "Home".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn connected_server_updates_name_without_duplicate_and_removal_clears_matching_pointer() {
+        let mut settings = Settings::default();
+        save_connected_server(&mut settings, "http://music.example/music", Some("Old"));
+        save_connected_server(&mut settings, "http://music.example/music/", Some("New"));
+        assert_eq!(settings.saved_servers.len(), 1);
+        assert_eq!(settings.saved_servers[0].name, "New");
+        settings.last_server_url = Some("http://music.example/music".into());
+        remove_saved_server_entry(&mut settings, "http://other.example/");
+        assert!(settings.last_server_url.is_some());
+        remove_saved_server_entry(&mut settings, "http://music.example/music/");
+        assert_eq!(settings.saved_servers, []);
+        assert!(settings.last_server_url.is_none());
+    }
+
+    #[test]
+    fn manual_reconnect_keeps_saved_name() {
+        let mut settings = Settings::default();
+        save_connected_server(&mut settings, "http://music.example", Some("Kitchen"));
+        save_connected_server(&mut settings, "http://music.example/", None);
+        save_connected_server(&mut settings, "http://music.example/", Some("  "));
+        assert_eq!(settings.saved_servers.len(), 1);
+        assert_eq!(settings.saved_servers[0].name, "Kitchen");
+    }
+
+    #[test]
+    fn malformed_saved_address_can_be_removed_without_removing_other_entries() {
+        let mut settings = Settings {
+            last_server_url: Some("not a URL".into()),
+            saved_servers: vec![SavedServer {
+                url: "not a URL".into(),
+                name: "Old server".into(),
+            }],
+            ..Settings::default()
+        };
+        save_connected_server(&mut settings, "http://music.example/", Some("Home"));
+        remove_saved_server_entry(&mut settings, "not a URL");
+        assert_eq!(settings.last_server_url, None);
+        assert_eq!(settings.saved_servers.len(), 1);
+        assert_eq!(settings.saved_servers[0].name, "Home");
+    }
+
+    #[test]
+    fn generic_settings_cannot_set_last_server() {
+        for key in ["last_server_url", "last_server_name"] {
+            let error = set_string_setting(key, Some("value".into())).unwrap_err();
+            assert!(error.contains("Unknown string setting"));
+        }
+    }
+
+    #[test]
+    fn saved_history_is_persisted_but_not_returned_with_settings() {
+        let mut settings = Settings::default();
+        save_connected_server(&mut settings, "https://music.example/", Some("Home"));
+        assert!(serde_json::to_value(&settings)
+            .unwrap()
+            .get("saved_servers")
+            .is_some());
+        assert!(public_settings(&settings).get("saved_servers").is_none());
+        assert!(public_settings(&settings).get("last_server_url").is_some());
+    }
+
+    #[test]
+    fn invalid_legacy_address_is_not_migrated() {
+        let mut settings = Settings {
+            last_server_url: Some("https://user:secret@example.org/".into()),
+            ..Settings::default()
+        };
+        migrate_last_server(&mut settings);
+        assert_eq!(settings.saved_servers, []);
+    }
 }
 
 fn default_software_volume() -> u8 {
@@ -115,6 +290,7 @@ impl Default for Settings {
             autostart: false,
             last_server_url: None,
             last_server_name: None,
+            saved_servers: Vec::new(),
             sendspin_enabled: true, // Enabled by default - main purpose of companion app
             sendspin_player_id: None,
             sendspin_player_name: default_player_name(),
@@ -147,6 +323,7 @@ static SETTINGS: RwLock<Settings> = RwLock::new(Settings {
     autostart: false,
     last_server_url: None,
     last_server_name: None,
+    saved_servers: Vec::new(),
     sendspin_enabled: true, // Enabled by default
     sendspin_player_id: None,
     sendspin_player_name: String::new(), // Will be replaced by load_settings
@@ -202,6 +379,7 @@ pub fn load_settings() -> Settings {
     let mut settings = loaded.unwrap_or_default();
 
     settings = normalize_platform_settings(settings);
+    migrate_last_server(&mut settings);
 
     if !settings.debug_logging {
         settings.trace_logging = false;
@@ -318,6 +496,13 @@ pub fn get_settings() -> Settings {
     SETTINGS
         .read()
         .map_or_else(|_| Settings::default(), |s| s.clone())
+}
+
+/// Keep saved history on disk but out of the remote-accessible settings response.
+pub fn public_settings(settings: &Settings) -> serde_json::Value {
+    let mut value = serde_json::to_value(settings).expect("Settings serialization cannot fail");
+    value.as_object_mut().unwrap().remove("saved_servers");
+    value
 }
 
 pub fn selected_output_device(
@@ -525,8 +710,6 @@ pub fn set_string_setting(key: &str, value: Option<String>) -> Result<(), String
     let mut should_restart_sendspin = false;
 
     match key {
-        "last_server_url" => settings.last_server_url = value,
-        "last_server_name" => settings.last_server_name = value,
         "sendspin_player_id" => settings.sendspin_player_id = value,
         "sendspin_player_name" => {
             settings.sendspin_player_name = value.unwrap_or_else(default_player_name);

@@ -4,7 +4,7 @@ import vm from "node:vm";
 
 const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
 const source = html.slice(
-  html.indexOf("      // Try to auto-connect to last server."),
+  html.indexOf("      // Refresh saved and discovered servers independently"),
   html.indexOf("      // Manual connection")
 );
 assert.ok(source.includes('invoke("reserve_initial_navigation")'));
@@ -46,6 +46,7 @@ function setup() {
   };
   const context = {
     connectAttemptId: 0,
+    discoveryGeneration: 0,
     activeNavigationToken: null,
     autoConnectAttempted: false,
     invoke(cmd, args) {
@@ -65,11 +66,11 @@ function setup() {
         },
       },
     },
-    t(key) {
-      return key;
+    t(key, ...args) {
+      return [key, ...args].join(" ");
     },
     console: { warn() {} },
-    loadLastServer() {},
+    loadSavedServers() {},
   };
   vm.createContext(context);
   vm.runInContext(source, context);
@@ -137,13 +138,45 @@ for (const mode of ["auto", "manual"]) {
   assert.equal(await a, false, mode);
   const message = "desktop.launcher.connection_failed_message_generic";
   assert.equal(el("errorMsg").textContent, message, mode);
-  assert.equal(el("errorMsg").style.display, "block", mode);
+  assert.equal(
+    el("connectionTarget").textContent,
+    "desktop.launcher.connection_attempt_to A (http://a)",
+    mode
+  );
+  assert.equal(el("connectionFeedback").style.display, "block", mode);
+  assert.notEqual(el("manualError").style.display, "block", mode);
   assert.equal(el("serverStatus").textContent, message, mode);
-  assert.equal(el("recoveryActions").style.display, "block", mode);
+  const retry = el("retryConnection").onclick;
   el("editAddress").onclick();
   assert.equal(el("manualAddress").value, "http://a", mode);
-  el("retryConnection").onclick();
+  assert.equal(el("connectionFeedback").style.display, "none", mode);
+  context.showConnectionError("timeout", "http://b", "B");
+  assert.equal(el("errorMsg").textContent, "desktop.launcher.page_load_timeout_message");
+  context.clearConnectionFeedback();
+  assert.equal(el("connectionFeedback").style.display, "none");
+  assert.equal(el("errorMsg").textContent, "");
+  assert.equal(el("serverStatus").textContent, "");
+  retry();
+  assert.equal(el("connectionFeedback").style.display, "none", mode);
   assert.equal(callsOf(calls, "reserve_initial_navigation").length, 2, mode);
+}
+{
+  const { context } = setup();
+  vm.runInContext(
+    html.slice(
+      html.indexOf("      // Manual connection"),
+      html.indexOf("      // Allow Enter key")
+    ),
+    context
+  );
+  context.document.getElementById("manualAddress").value = "  ";
+  context.connectManual();
+  assert.equal(context.document.getElementById("manualError").style.display, "block");
+  assert.equal(
+    context.document.getElementById("manualError").textContent,
+    "desktop.launcher.enter_server_address_error"
+  );
+  assert.notEqual(context.document.getElementById("connectionFeedback").style.display, "block");
 }
 assert.match(
   readFileSync(new URL("../src/initial_navigation.rs", import.meta.url), "utf8"),

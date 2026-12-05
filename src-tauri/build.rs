@@ -17,6 +17,8 @@ fn main() {
             "begin_initial_navigation",
             "cancel_initial_navigation",
             "acknowledge_initial_navigation",
+            "get_saved_servers",
+            "remove_saved_server",
             "companion_ready",
             "navigate_to_launcher",
             "get_now_playing",

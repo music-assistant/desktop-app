@@ -55,6 +55,18 @@ include automatically generated notes; older releases may have only a version la
 - **Discord Rich Presence** - Show what you're listening to on Discord
 - **Server Discovery** - Automatic discovery of Music Assistant servers via mDNS
 
+### Switching servers
+
+Choose **Switch Server…** from the Companion app’s tray or menu bar icon. Pick
+an address from **Saved Servers**, choose a discovered server, or enter an
+address under **Manual Connection**. The app remembers server addresses you
+connect to, even when those servers aren’t discoverable, and connects to only
+one server at a time.
+
+**Remove** deletes an address from the picker without signing you out. To end
+your session on a server, use **Sign out** in Music Assistant. The saved server
+list does not store passwords or sign-in tokens.
+
 ### Volume control
 
 New installations default to **Software** volume control, which adjusts the local

@@ -7,6 +7,8 @@
   "permissions": [
     "allow-reserve-initial-navigation",
     "allow-begin-initial-navigation",
-    "allow-cancel-initial-navigation"
+    "allow-cancel-initial-navigation",
+    "allow-get-saved-servers",
+    "allow-remove-saved-server"
   ]
 }
