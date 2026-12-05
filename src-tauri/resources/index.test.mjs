@@ -12,6 +12,18 @@ import { strict as assert } from "assert";
 
 const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
 
+// Only manual input validation belongs inside the Manual Connection section.
+const manualSection = html.slice(
+  html.indexOf('<section class="manual-input"'),
+  html.indexOf('id="connectionFeedback"')
+);
+assert.match(manualSection, /id="manualError"/);
+assert.doesNotMatch(manualSection, /id="errorMsg"|id="recoveryActions"/);
+assert.match(html, /id="connectionFeedback"[^>]*role="status"/);
+assert.match(html, /id="connectionTarget"/);
+assert.match(html, /id="dismissConnection"/);
+assert.match(html, /onclick="refreshServerLists\(\)"/);
+
 // Recovery actions must remain reachable when the launcher is taller than its window.
 const launcherStyle = html.match(/#launcher\s*\{([^}]+)\}/)?.[1];
 assert.ok(launcherStyle && /height:\s*100vh/.test(launcherStyle));
@@ -67,7 +79,11 @@ for (const payload of xssPayloads) {
 // ---- Test 4: The template in index.html uses safe integer index, not user content ----
 // Extract the server-item template from the source and verify it only
 // interpolates a numeric index into attributes, never escapeHtml(server.name/url).
-const templateSection = html.slice(html.indexOf(".map("), html.indexOf(".join("));
+const discoverySource = html.slice(html.indexOf("function renderDiscoveredServers("));
+const templateSection = discoverySource.slice(
+  discoverySource.indexOf(".map("),
+  discoverySource.indexOf(".join(")
+);
 
 // The data attribute must use a safe integer index
 assert.ok(

@@ -74,9 +74,12 @@ fn identity(base: &tauri::Url) -> Result<ProbeOutcome, &'static str> {
         .http_status_as_error(false)
         .build()
         .call()
-        .map_err(|e| match e {
-            ureq::Error::StatusCode(_) => "server",
-            _ => "connection",
+        .map_err(|e| {
+            log::warn!("[Initial navigation] Server /info request failed: {e}");
+            match e {
+                ureq::Error::StatusCode(_) => "server",
+                _ => "connection",
+            }
         })?;
     match response.status().as_u16() {
         401 | 403 => return Ok(ProbeOutcome::AuthenticationRequired),
@@ -141,20 +144,60 @@ fn visible_document_matches(current: &tauri::Url, document_origin: &str) -> bool
         && current.origin().ascii_serialization() == document_origin
 }
 
-#[cfg(test)]
-fn launcher_url(url: &tauri::Url) -> bool {
-    let dev_server = cfg!(debug_assertions)
-        && url.scheme() == "http"
-        && url.host_str() == Some("localhost")
-        && url.port() == Some(1420);
-    let packaged = match url.scheme() {
-        "tauri" => url.host_str() == Some("localhost"),
-        "http" | "https" => url.host_str() == Some("tauri.localhost"),
-        _ => false,
-    };
-    (packaged || dev_server)
-        && (matches!(url.path(), "/" | "/index.html")
-            || url.scheme() == "tauri" && url.path().is_empty())
+fn launcher_dev_url(config: &tauri::Config) -> Option<&tauri::Url> {
+    if tauri::is_dev() {
+        config.build.dev_url.as_ref()
+    } else {
+        None
+    }
+}
+
+fn launcher_urls(dev_url: Option<&tauri::Url>) -> Vec<String> {
+    let mut urls = [
+        "tauri://localhost",
+        "tauri://localhost/",
+        "tauri://localhost/index.html",
+        "http://tauri.localhost/",
+        "http://tauri.localhost/index.html",
+        "https://tauri.localhost/",
+        "https://tauri.localhost/index.html",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    if let Some(base) = dev_url.filter(|base| {
+        matches!(base.scheme(), "http" | "https")
+            && base.username().is_empty()
+            && base.password().is_none()
+            && base.query().is_none()
+            && base.fragment().is_none()
+    }) {
+        urls.push(base.to_string());
+        if base.path().ends_with('/') {
+            urls.extend(base.join("index.html").ok().map(String::from));
+        }
+    }
+    urls
+}
+
+fn launcher_url(url: &tauri::Url, dev_url: Option<&tauri::Url>) -> bool {
+    launcher_urls(dev_url)
+        .iter()
+        .any(|allowed| allowed == url.as_str())
+}
+
+pub(crate) fn recovery_script(
+    recovery: &Recovery,
+    config: &tauri::Config,
+) -> serde_json::Result<String> {
+    recovery_script_for_urls(recovery, &launcher_urls(launcher_dev_url(config)))
+}
+
+fn recovery_script_for_urls(recovery: &Recovery, urls: &[String]) -> serde_json::Result<String> {
+    let urls = serde_json::to_string(urls)?;
+    let recovery = serde_json::to_string(recovery)?;
+    Ok(format!(
+        "if (window === window.top && {urls}.includes(location.href)) window.__MA_INITIAL_RECOVERY__ = {recovery};"
+    ))
 }
 
 fn reserve(state: &mut NavigationState, window: &str) -> u64 {
@@ -383,6 +426,7 @@ pub fn acknowledge_initial_navigation(window: tauri::WebviewWindow, document_ori
         return;
     }
     let result = crate::settings::update_settings(|settings| {
+        crate::settings::save_connected_server(settings, &pending.url, pending.name.as_deref());
         settings.last_server_url = Some(pending.url.clone());
         settings.last_server_name.clone_from(&pending.name);
     });
@@ -411,6 +455,63 @@ pub fn forget_selected_server() -> Result<(), String> {
     })
 }
 
+fn launcher_document(window: &tauri::WebviewWindow) -> bool {
+    if !matches!(window.label(), "main" | "launcher") {
+        log::warn!("[Saved servers] Request rejected: not a launcher window");
+        return false;
+    }
+    match window.url() {
+        Ok(url) if launcher_url(&url, launcher_dev_url(window.app_handle().config())) => {}
+        Ok(url) => {
+            log::warn!(
+                "[Saved servers] Request rejected: not the bundled launcher URL (scheme={}, has_query={}, has_fragment={})",
+                url.scheme(),
+                url.query().is_some(),
+                url.fragment().is_some()
+            );
+            return false;
+        }
+        Err(_) => {
+            log::warn!("[Saved servers] Request rejected: window URL unavailable");
+            return false;
+        }
+    }
+    let registered = window
+        .app_handle()
+        .get_webview_window(window.label())
+        .is_some_and(|active| active == *window);
+    if !registered {
+        log::warn!("[Saved servers] Request rejected: launcher window not registered");
+    }
+    registered
+}
+
+#[tauri::command]
+pub fn get_saved_servers(
+    window: tauri::WebviewWindow,
+) -> Result<Vec<crate::settings::SavedServer>, String> {
+    if !launcher_document(&window) {
+        return Err("Not a launcher document".into());
+    }
+    Ok(crate::settings::get_settings().saved_servers)
+}
+
+#[tauri::command]
+pub fn remove_saved_server(
+    window: tauri::WebviewWindow,
+    url: String,
+) -> Result<Vec<crate::settings::SavedServer>, String> {
+    if !launcher_document(&window) {
+        return Err("Not a launcher document".into());
+    }
+    let mut updated = Vec::new();
+    crate::settings::update_settings(|settings| {
+        crate::settings::remove_saved_server_entry(settings, &url);
+        updated.clone_from(&settings.saved_servers);
+    })?;
+    Ok(updated)
+}
+
 pub const DOCUMENT_READY_SCRIPT: &str = r"
 if (window === window.top && /^https?:$/.test(location.protocol)) {
   let acknowledged = false;
@@ -429,6 +530,27 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_server_commands_are_local_only_and_not_granted_to_remote_windows() {
+        let local: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/initial-navigation.json")).unwrap();
+        assert_eq!(local["local"], true);
+        assert!(local.get("remote").is_none());
+        for command in ["allow-get-saved-servers", "allow-remove-saved-server"] {
+            assert!(local["permissions"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!(command)));
+            for capability in [
+                include_str!("../capabilities/default.json"),
+                include_str!("../capabilities/launcher.json"),
+                include_str!("../capabilities/desktop.json"),
+            ] {
+                assert!(!capability.contains(command));
+            }
+        }
+    }
 
     fn serve(response: String, path: &str) -> Result<ProbeOutcome, &'static str> {
         use std::io::Write;
@@ -461,10 +583,15 @@ mod tests {
             "tauri://localhost/index.html",
             "http://tauri.localhost/",
         ] {
-            assert!(launcher_url(&tauri::Url::parse(url).unwrap()), "{url}");
+            assert!(
+                launcher_url(&tauri::Url::parse(url).unwrap(), None),
+                "{url}"
+            );
         }
-        let dev = tauri::Url::parse("http://localhost:1420/").unwrap();
-        assert_eq!(launcher_url(&dev), cfg!(debug_assertions));
+        let dev = tauri::Url::parse("http://127.0.0.1:1431/").unwrap();
+        assert!(!launcher_url(&dev, None));
+        assert!(launcher_url(&dev, Some(&dev)));
+        assert!(launcher_url(&dev.join("index.html").unwrap(), Some(&dev)));
         for url in [
             "tauri://other/",
             "http://other.localhost/",
@@ -473,9 +600,50 @@ mod tests {
             "tauri://localhost/other/index.html",
             "https://example.org/",
             "http://localhost:1421/",
+            "http://127.0.0.1:1430/",
+            "http://127.0.0.1:1431/settings.html",
+            "http://127.0.0.1:1431/?redirect=elsewhere",
+            "http://tauri.localhost/?redirect=elsewhere",
+            "tauri://localhost/#other",
         ] {
-            assert!(!launcher_url(&tauri::Url::parse(url).unwrap()), "{url}");
+            assert!(
+                !launcher_url(&tauri::Url::parse(url).unwrap(), Some(&dev)),
+                "{url}"
+            );
         }
+    }
+
+    #[test]
+    fn timeout_recovery_and_saved_servers_share_the_configured_dev_pages() {
+        let dev = tauri::Url::parse("http://127.0.0.1:1431/picker/").unwrap();
+        let urls = launcher_urls(Some(&dev));
+        let recovery = Recovery {
+            url: "https://music.example/".into(),
+            name: Some("Office \"MA\"".into()),
+            reason: "timeout",
+        };
+        let script = recovery_script_for_urls(&recovery, &urls).unwrap();
+        for (url, allowed) in [
+            ("http://127.0.0.1:1431/picker/", true),
+            ("http://127.0.0.1:1431/picker/index.html", true),
+            ("http://127.0.0.1:1430/picker/", false),
+            ("http://127.0.0.1:1431/", false),
+            ("http://127.0.0.1:1431/picker/settings.html", false),
+            ("http://127.0.0.1:1431/picker/#other", false),
+            ("http://tauri.localhost:1431/", false),
+        ] {
+            assert_eq!(
+                launcher_url(&tauri::Url::parse(url).unwrap(), Some(&dev)),
+                allowed
+            );
+            assert_eq!(
+                script.contains(&serde_json::to_string(url).unwrap()),
+                allowed
+            );
+        }
+        assert!(script.contains("window === window.top"));
+        assert!(script.contains(".includes(location.href)"));
+        assert!(script.contains(&serde_json::to_string(&recovery).unwrap()));
     }
 
     #[test]

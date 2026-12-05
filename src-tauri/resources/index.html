@@ -291,13 +291,34 @@
         text-align: left;
       }
 
-      .last-server {
-        margin-bottom: 24px;
+      .saved-server-row {
+        display: flex;
+        align-items: stretch;
+        border-bottom: 1px solid var(--border-color);
       }
 
-      .last-server .server-item {
-        border-radius: 12px;
+      .saved-server-row:last-child {
+        border-bottom: none;
+      }
+
+      .saved-server-row .server-item {
+        flex: 1;
+        min-width: 0;
+        border-bottom: none;
+      }
+
+      .remove-server {
+        flex-shrink: 0;
+        margin: 8px;
+        padding: 8px 12px;
+        background: transparent;
         border: 1px solid var(--border-color);
+        color: var(--text-secondary);
+      }
+
+      .remove-server:hover {
+        background: var(--server-hover);
+        color: var(--text-primary);
       }
 
       /* Accessibility: visible focus indicators for keyboard navigation only */
@@ -388,35 +409,17 @@
         </header>
 
         <main>
-          <!-- Last used server (if any) -->
-          <section
-            id="lastServerSection"
-            class="last-server"
-            style="display: none"
-            aria-labelledby="lastServerTitle"
-          >
+          <!-- Saved servers -->
+          <section aria-labelledby="savedServersTitle">
             <p
               class="section-title"
-              id="lastServerTitle"
-              data-i18n="desktop.launcher.last_connected"
+              id="savedServersTitle"
+              data-i18n="desktop.launcher.saved_servers"
             >
-              Last Connected
+              Saved Servers
             </p>
-            <div class="server-list">
-              <button
-                class="server-item"
-                id="lastServer"
-                onclick="connectToLastServer()"
-                aria-label="Connect to previous server"
-                data-i18n-aria-label="desktop.launcher.connect_to_previous_server"
-              >
-                <img src="logo.png" alt="" class="server-icon" />
-                <div class="server-info">
-                  <div class="server-name" id="lastServerName">-</div>
-                  <div class="server-address" id="lastServerAddress">-</div>
-                </div>
-              </button>
-            </div>
+            <div class="server-list" id="savedServerList"></div>
+            <p class="error" id="savedServerError" role="alert" style="display: none"></p>
           </section>
 
           <!-- Discovered servers -->
@@ -437,7 +440,7 @@
 
             <button
               class="refresh-btn"
-              onclick="discoverServers()"
+              onclick="refreshServerLists()"
               data-i18n="common.actions.refresh"
             >
               Refresh
@@ -463,8 +466,13 @@
               />
               <button onclick="connectManual()" data-i18n="common.actions.connect">Connect</button>
             </div>
-            <p class="error" id="errorMsg" role="alert" style="display: none"></p>
-            <div id="recoveryActions" style="display: none">
+            <p class="error" id="manualError" role="alert" style="display: none"></p>
+          </section>
+
+          <section id="connectionFeedback" role="status" aria-live="polite" style="display: none">
+            <p id="connectionTarget"></p>
+            <p class="error" id="errorMsg"></p>
+            <div id="recoveryActions">
               <button
                 type="button"
                 id="retryConnection"
@@ -474,6 +482,14 @@
               </button>
               <button type="button" id="editAddress" data-i18n="desktop.launcher.edit_address">
                 Edit address
+              </button>
+              <button
+                type="button"
+                id="dismissConnection"
+                onclick="clearConnectionFeedback()"
+                data-i18n="desktop.launcher.dismiss_connection"
+              >
+                Dismiss
               </button>
             </div>
           </section>
@@ -495,6 +511,11 @@
       let autoConnectAttempted = false;
       let connectAttemptId = 0;
       let activeNavigationToken = null;
+      let savedServers = [];
+      let discoveredServers = null;
+      let discoveryGeneration = 0;
+      let savedServersGeneration = 0;
+      let removingSavedServer = false;
       // Detect dark mode
       if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
         document.documentElement.classList.add("dark");
@@ -516,27 +537,15 @@
         applyTranslations();
       }
 
-      // Load last server from settings
+      // Settings are used only to decide whether to connect automatically at startup.
       async function loadLastServer() {
         try {
           const settings = await invoke("get_settings");
-          const lastUrl = settings.last_server_url;
-          if (lastUrl) {
-            const serverName = settings.last_server_name || t("desktop.launcher.previous_server");
-
-            document.getElementById("lastServerSection").style.display = "block";
-            document.getElementById("lastServerName").textContent = serverName;
-            document.getElementById("lastServerAddress").textContent = lastUrl;
-            document.getElementById("lastServer").dataset.url = lastUrl;
-            document.getElementById("lastServer").dataset.name = serverName;
-            document
-              .getElementById("lastServer")
-              .setAttribute(
-                "aria-label",
-                t("desktop.launcher.connect_to_server_at", serverName, lastUrl)
-              );
-
-            return { url: lastUrl, name: serverName };
+          if (settings.last_server_url) {
+            return {
+              url: settings.last_server_url,
+              name: settings.last_server_name ?? null,
+            };
           }
         } catch (e) {
           console.log("No last server found:", redactDiagnostic(e));
@@ -544,9 +553,124 @@
         return null;
       }
 
+      function renderSavedServers() {
+        const list = document.getElementById("savedServerList");
+        list.replaceChildren();
+        if (savedServers.length === 0) {
+          const empty = document.createElement("p");
+          empty.className = "empty-state";
+          empty.textContent = t("desktop.launcher.no_saved_servers");
+          list.appendChild(empty);
+          return;
+        }
+
+        savedServers.forEach((server) => {
+          const row = document.createElement("div");
+          row.className = "saved-server-row";
+          const select = document.createElement("button");
+          select.type = "button";
+          select.className = "server-item";
+          const hasFriendlyName = server.name !== server.url;
+          if (hasFriendlyName) {
+            select.setAttribute(
+              "aria-label",
+              t("desktop.launcher.connect_to_server_at", server.name, server.url)
+            );
+          }
+          const icon = document.createElement("img");
+          icon.src = "logo.png";
+          icon.alt = "";
+          icon.className = "server-icon";
+          const info = document.createElement("div");
+          info.className = "server-info";
+          const name = document.createElement("div");
+          name.className = "server-name";
+          name.textContent = server.name;
+          info.appendChild(name);
+          if (hasFriendlyName) {
+            const address = document.createElement("div");
+            address.className = "server-address";
+            address.textContent = server.url;
+            info.appendChild(address);
+          }
+          select.append(icon, info);
+          select.addEventListener("click", () => connectToServer(server.url, server.name));
+
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "remove-server";
+          remove.textContent = t("desktop.launcher.remove_saved_server");
+          remove.setAttribute(
+            "aria-label",
+            t("desktop.launcher.remove_saved_server_at", server.name, server.url)
+          );
+          remove.addEventListener("click", () => removeSavedServer(server, remove));
+          row.append(select, remove);
+          list.appendChild(row);
+        });
+      }
+
+      async function loadSavedServers() {
+        if (removingSavedServer) return;
+        const generation = ++savedServersGeneration;
+        try {
+          const servers = await invoke("get_saved_servers");
+          if (generation !== savedServersGeneration) return;
+          savedServers = servers;
+          document.getElementById("savedServerError").style.display = "none";
+          renderSavedServers();
+          if (discoveredServers !== null) renderDiscoveredServers(discoveredServers);
+        } catch (e) {
+          if (generation !== savedServersGeneration) return;
+          const error = document.getElementById("savedServerError");
+          error.textContent = t("desktop.launcher.load_saved_servers_error");
+          error.style.display = "block";
+          console.error("Could not load saved servers:", redactDiagnostic(e));
+        }
+      }
+
+      async function removeSavedServer(server, button) {
+        if (removingSavedServer) return;
+        removingSavedServer = true;
+        const list = document.getElementById("savedServerList");
+        const removeButtons = Array.from(list.children, (row) => row.lastElementChild);
+        removeButtons.forEach((control) => (control.disabled = true));
+        ++savedServersGeneration;
+        try {
+          const servers = await invoke("remove_saved_server", { url: server.url });
+          const row = button.parentElement;
+          const removedIndex = Array.prototype.indexOf.call(row.parentElement.children, row);
+          savedServers = servers;
+          document.getElementById("savedServerError").style.display = "none";
+          renderSavedServers();
+          if (discoveredServers !== null) renderDiscoveredServers(discoveredServers);
+          const rows = document.getElementById("savedServerList").children;
+          const target =
+            rows[Math.min(removedIndex, rows.length - 1)]?.querySelector(".server-item") ||
+            document.getElementById("manualAddress");
+          target.focus();
+        } catch (e) {
+          removeButtons.forEach((control) => (control.disabled = false));
+          const error = document.getElementById("savedServerError");
+          error.textContent = t("desktop.launcher.remove_saved_server_error");
+          error.style.display = "block";
+          button.focus();
+          console.error("Could not remove saved server:", redactDiagnostic(e));
+        } finally {
+          removingSavedServer = false;
+        }
+      }
+
+      // Refresh saved and discovered servers independently; neither failure hides the other.
+      function refreshServerLists() {
+        const savedLoad = loadSavedServers();
+        const discovery = discoverServers();
+        return Promise.all([savedLoad, discovery]);
+      }
+
       // Try to auto-connect to last server. connectToServer owns the preflight,
       // timeout, and overlay; an unreachable last server returns to the launcher
-      // with the same visible error and retry/edit actions as a manual attempt.
+      // with visible connection feedback and recovery actions.
       async function tryAutoConnect() {
         if (autoConnectAttempted) return false;
         autoConnectAttempted = true;
@@ -577,9 +701,9 @@
         activeNavigationToken = null;
         document.getElementById("connectingOverlay").classList.add("hidden");
         document.getElementById("launcher").classList.remove("hidden");
+        clearConnectionFeedback();
         document.getElementById("manualAddress").focus();
-        loadLastServer();
-        discoverServers();
+        refreshServerLists();
       }
 
       // Dismiss the connecting overlay on Escape, matching the
@@ -593,18 +717,61 @@
         }
       });
 
-      // Connect to last server (manual click)
-      function connectToLastServer() {
-        const serverEl = document.getElementById("lastServer");
-        const url = serverEl.dataset.url;
-        const name = serverEl.dataset.name || null;
-        if (url) {
-          connectToServer(url, name);
+      function renderDiscoveredServers(servers) {
+        const serverList = document.getElementById("serverList");
+        const addressKey = (url) => {
+          try {
+            return new URL(url).href.replace(/\/$/, "");
+          } catch {
+            return url;
+          }
+        };
+        const savedUrls = new Set(savedServers.map((server) => addressKey(server.url)));
+        const visible = servers.filter((server) => !savedUrls.has(addressKey(server.url)));
+        if (visible.length === 0) {
+          const message = t(
+            servers.length === 0
+              ? "desktop.launcher.no_servers_found"
+              : "desktop.launcher.discovered_servers_already_saved"
+          );
+          const empty = document.createElement("p");
+          empty.className = "empty-state";
+          empty.textContent = message;
+          serverList.replaceChildren(empty);
+          document.getElementById("serverStatus").textContent = message;
+          return;
         }
+        serverList.innerHTML = visible
+          .map(
+            (server, index) => `
+                    <button class="server-item" data-server-index="${index}">
+                        <img src="logo.png" alt="" class="server-icon">
+                        <div class="server-info">
+                            <div class="server-name">${escapeHtml(server.name)}</div>
+                            <div class="server-address">${escapeHtml(server.url)}</div>
+                        </div>
+                    </button>
+                `
+          )
+          .join("");
+        serverList.querySelectorAll("[data-server-index]").forEach((el) => {
+          const server = visible[parseInt(el.dataset.serverIndex)];
+          el.setAttribute(
+            "aria-label",
+            t("desktop.launcher.connect_to_server_at", server.name, server.url)
+          );
+          el.addEventListener("click", () => connectToServer(server.url, server.name));
+        });
+        document.getElementById("serverStatus").textContent =
+          visible.length === 1
+            ? t("desktop.launcher.found_servers_one", visible.length)
+            : t("desktop.launcher.found_servers_other", visible.length);
       }
 
       // Discover servers via mDNS
       async function discoverServers() {
+        const generation = ++discoveryGeneration;
+        discoveredServers = null;
         const serverList = document.getElementById("serverList");
         serverList.innerHTML = `
                 <div class="empty-state" id="loadingState">
@@ -618,46 +785,12 @@
 
         try {
           const servers = await invoke("discover_servers", { timeoutSecs: 5 });
+          if (generation !== discoveryGeneration) return;
 
-          if (servers.length === 0) {
-            serverList.innerHTML = `
-                        <div class="empty-state">
-                            <p>${t("desktop.launcher.no_servers_found")}</p>
-                        </div>
-                    `;
-            document.getElementById("serverStatus").textContent = t(
-              "desktop.launcher.no_servers_found"
-            );
-          } else {
-            serverList.innerHTML = servers
-              .map(
-                (server, index) => `
-                        <button class="server-item" data-server-index="${index}">
-                            <img src="logo.png" alt="" class="server-icon">
-                            <div class="server-info">
-                                <div class="server-name">${escapeHtml(server.name)}</div>
-                                <div class="server-address">${escapeHtml(server.url)}</div>
-                            </div>
-                        </button>
-                    `
-              )
-              .join("");
-            // Bind click handlers via JS to avoid inline handler injection
-            // Set aria-label programmatically using setAttribute (safe from injection)
-            serverList.querySelectorAll("[data-server-index]").forEach((el) => {
-              const server = servers[parseInt(el.dataset.serverIndex)];
-              el.setAttribute(
-                "aria-label",
-                t("desktop.launcher.connect_to_server_at", server.name, server.url)
-              );
-              el.addEventListener("click", () => connectToServer(server.url, server.name));
-            });
-            document.getElementById("serverStatus").textContent =
-              servers.length === 1
-                ? t("desktop.launcher.found_servers_one", servers.length)
-                : t("desktop.launcher.found_servers_other", servers.length);
-          }
+          discoveredServers = servers;
+          renderDiscoveredServers(servers);
         } catch (e) {
+          if (generation !== discoveryGeneration) return;
           serverList.innerHTML = `
                     <div class="empty-state">
                         <p>${t("desktop.launcher.error_discovering_servers")}</p>
@@ -677,7 +810,18 @@
         return div.innerHTML;
       }
 
-      function showConnectionError(reason) {
+      function clearConnectionFeedback() {
+        if (document.getElementById("connectionFeedback").style.display === "block") {
+          document.getElementById("serverStatus").textContent = "";
+        }
+        document.getElementById("connectionFeedback").style.display = "none";
+        document.getElementById("connectionTarget").textContent = "";
+        document.getElementById("errorMsg").textContent = "";
+        document.getElementById("retryConnection").onclick = null;
+        document.getElementById("editAddress").onclick = null;
+      }
+
+      function showConnectionError(reason, url, name) {
         const keys = {
           address: "invalid_address_message",
           connection: "connection_failed_message_generic",
@@ -686,28 +830,31 @@
         };
         const errorMsg = document.getElementById("errorMsg");
         errorMsg.textContent = t(`desktop.launcher.${keys[reason] || keys.connection}`);
-        errorMsg.style.display = "block";
+        document.getElementById("connectionTarget").textContent = t(
+          "desktop.launcher.connection_attempt_to",
+          name ? `${name} (${url})` : url
+        );
+        document.getElementById("connectionFeedback").style.display = "block";
         document.getElementById("serverStatus").textContent = errorMsg.textContent;
       }
 
       function offerRetry(url, name) {
         const actions = document.getElementById("recoveryActions");
-        actions.style.display = "block";
         document.getElementById("retryConnection").onclick = () => connectToServer(url, name);
         document.getElementById("editAddress").onclick = () => {
           const input = document.getElementById("manualAddress");
           input.value = url;
           input.focus();
           input.select();
-          actions.style.display = "none";
+          clearConnectionFeedback();
         };
         actions.scrollIntoView({ block: "nearest" });
       }
 
       // Connect to a server - navigate directly (no iframe).
       // Returns true if navigation was committed, false if the attempt failed.
-      // Every failed attempt, automatic or manual, shows an inline error with
-      // retry and edit-address actions.
+      // Every failed attempt, automatic or manual, shows picker-wide feedback
+      // with retry and edit-address actions.
       async function connectToServer(url, serverName = null) {
         // Ensure URL has protocol
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
@@ -715,6 +862,8 @@
         }
 
         window.stop();
+        clearConnectionFeedback();
+        document.getElementById("manualError").style.display = "none";
         const attemptId = (connectAttemptId += 1);
         cancelNavigationToken(activeNavigationToken);
         activeNavigationToken = null;
@@ -757,7 +906,7 @@
           document.getElementById("serverStatus").textContent = t(
             "desktop.launcher.connection_failed"
           );
-          showConnectionError(String(e));
+          showConnectionError(String(e), url, serverName);
           offerRetry(url, serverName);
           return false;
         }
@@ -774,16 +923,16 @@
       // Manual connection
       function connectManual() {
         const input = document.getElementById("manualAddress");
-        const errorMsg = document.getElementById("errorMsg");
+        const manualError = document.getElementById("manualError");
         let url = input.value.trim();
 
         if (!url) {
-          errorMsg.textContent = t("desktop.launcher.enter_server_address_error");
-          errorMsg.style.display = "block";
+          manualError.textContent = t("desktop.launcher.enter_server_address_error");
+          manualError.style.display = "block";
           return;
         }
 
-        errorMsg.style.display = "none";
+        manualError.style.display = "none";
         connectToServer(url);
       }
 
@@ -804,10 +953,9 @@
             autoConnectAttempted = true;
             document.getElementById("manualAddress").value = recovery.url;
             document.getElementById("launcher").classList.remove("hidden");
-            showConnectionError(recovery.reason);
+            showConnectionError(recovery.reason, recovery.url, recovery.name);
             offerRetry(recovery.url, recovery.name);
-            await loadLastServer();
-            discoverServers();
+            refreshServerLists();
             document.getElementById("recoveryActions").scrollIntoView({ block: "nearest" });
             return;
           }
@@ -818,8 +966,7 @@
           if (!connected) {
             // Show launcher and discover servers
             document.getElementById("launcher").classList.remove("hidden");
-            await loadLastServer();
-            discoverServers();
+            refreshServerLists();
           }
         } catch (e) {
           console.error("[Launcher] Initialization failed:", redactDiagnostic(e));

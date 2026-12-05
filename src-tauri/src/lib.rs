@@ -1020,10 +1020,9 @@ fn replace_with_launcher(
         }
     }
     if let Some(recovery) = recovery {
-        let encoded = serde_json::to_string(recovery).map_err(|e| e.to_string())?;
-        builder = builder.initialization_script(format!(
-            "if (window === window.top && (location.pathname === '/' || location.pathname === '/index.html') && (location.protocol === 'tauri:' && location.hostname === 'localhost' || /^https?:$/.test(location.protocol) && location.hostname === 'tauri.localhost' || location.protocol === 'http:' && location.hostname === 'localhost' && location.port === '1420')) window.__MA_INITIAL_RECOVERY__ = {encoded};"
-        ));
+        let script = initial_navigation::recovery_script(recovery, app.config())
+            .map_err(|e| e.to_string())?;
+        builder = builder.initialization_script(script);
     }
     let new_window = builder
         // Stay hidden until the swap is accepted, so a rejected replacement never flashes.
@@ -1554,12 +1553,12 @@ async fn discover_servers(timeout_secs: Option<u64>) -> Result<Vec<DiscoveredSer
 
 /// Get all settings (with actual runtime state for some fields)
 #[tauri::command]
-fn get_settings() -> settings::Settings {
+fn get_settings() -> serde_json::Value {
     let mut s = settings::get_settings();
     // Override with actual runtime state
     s.discord_rpc_enabled = DISCORD_RPC_ENABLED.load(std::sync::atomic::Ordering::SeqCst);
     s.sendspin_enabled = sendspin::is_enabled();
-    s
+    settings::public_settings(&s)
 }
 
 /// Explain a settings load failure without exposing rejected configuration values.
@@ -1913,6 +1912,8 @@ pub fn run() {
             initial_navigation::begin_initial_navigation,
             initial_navigation::cancel_initial_navigation,
             initial_navigation::acknowledge_initial_navigation,
+            initial_navigation::get_saved_servers,
+            initial_navigation::remove_saved_server,
             companion_ready,
             navigate_to_launcher,
             get_now_playing,
