@@ -14,10 +14,18 @@ jobs:
   upload:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Lokalise CLI
-        run: curl -sfL https://raw.githubusercontent.com/lokalise/lokalise-cli-2-go/v3.1.4/install.sh | sh -s -- -b ./bin v3.1.4
+        env:
+          LOKALISE_CLI_VERSION: v3.1.4
+          LOKALISE_CLI_SHA256: b50815b3d5bf05a2638ff3b6f08b5782dbfefd597c140d1f5293de8acfad2770
+        run: |
+          archive="${RUNNER_TEMP}/lokalise2.tar.gz"
+          curl -sfLo "${archive}" "https://github.com/lokalise/lokalise-cli-2-go/releases/download/${LOKALISE_CLI_VERSION}/lokalise2_linux_x86_64.tar.gz"
+          echo "${LOKALISE_CLI_SHA256}  ${archive}" | sha256sum --check
+          mkdir -p bin
+          tar -xzf "${archive}" -C bin lokalise2
 
       - name: Upload source strings
         env:
