@@ -171,6 +171,13 @@ For production releases, you can configure code signing by setting these reposit
 - `APPLE_PASSWORD`: App-specific password for notarization
 - `APPLE_TEAM_ID`: Apple Developer Team ID
 
+**Windows Code Signing:**
+
+Release builds sign the app, installers and uninstaller with the Open Home Foundation's Azure Artifact Signing account (`openhomefoundation`, profile `ohf-public`, Switzerland North). They sign in through OIDC, so no secret is stored. This needs:
+
+- A `release` environment, limited to `main` and release tags, with the variables `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`
+- The repository's OIDC setting "Use immutable subject claim" turned on, because the Azure federated credential matches `repo:music-assistant@71128003/desktop-app@1139849367:environment:release`
+
 **Tauri Updater Signing:**
 
 - `TAURI_SIGNING_PRIVATE_KEY`: Private key for signing updates
