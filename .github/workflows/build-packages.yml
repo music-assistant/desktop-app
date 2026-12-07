@@ -318,9 +318,9 @@ jobs:
         if: matrix.package == 'flatpak'
         run: |
           sudo flatpak install -y flathub \
-            org.gnome.Platform//49 \
-            org.gnome.Sdk//49 \
-            org.freedesktop.Sdk.Extension.rust-stable//25.08
+            org.gnome.Platform//51 \
+            org.gnome.Sdk//51 \
+            org.freedesktop.Sdk.Extension.rust-stable//26.08
 
       - name: Verify Cargo Flatpak sources are current
         if: matrix.package == 'flatpak'
