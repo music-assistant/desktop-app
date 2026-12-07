@@ -9,8 +9,8 @@ Install Flatpak tooling, the GNOME runtime/SDK, and the Rust SDK extension for t
 manifest runtime branch:
 
 ```bash
-flatpak install flathub org.gnome.Platform//49 org.gnome.Sdk//49 \
-  org.freedesktop.Sdk.Extension.rust-stable//25.08
+flatpak install flathub org.gnome.Platform//51 org.gnome.Sdk//51 \
+  org.freedesktop.Sdk.Extension.rust-stable//26.08
 ```
 
 Generate/update the Cargo dependency source list whenever `src-tauri/Cargo.lock`
