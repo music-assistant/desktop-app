@@ -157,6 +157,8 @@ jobs:
 
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.platform }}
+    # Only Windows release legs bind to the environment Azure's federated credential trusts.
+    environment: ${{ inputs.upload_release_assets && startsWith(matrix.platform, 'windows') && 'release' || '' }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -244,6 +246,28 @@ jobs:
           MUSIC_ASSISTANT_DISTRIBUTION: ${{ matrix.distribution }}
         run: cargo tauri build ${{ matrix.args }} --config '{"bundle":{"createUpdaterArtifacts":false}}'
 
+      - name: Prepare Windows signing
+        id: windows-signing
+        if: inputs.upload_release_assets && startsWith(matrix.platform, 'windows')
+        shell: pwsh
+        run: |
+          $config = & .github/scripts/windows-signing.ps1 -Mode Prepare
+          "tauri-args=--config $config" >> $env:GITHUB_OUTPUT
+
+      - name: Sign in to Azure
+        if: inputs.upload_release_assets && startsWith(matrix.platform, 'windows')
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # The OIDC login can only fetch new tokens for a few minutes, and signing
+      # comes after the compile, so cache the signing token while it still can.
+      - name: Fetch the signing token
+        if: inputs.upload_release_assets && startsWith(matrix.platform, 'windows')
+        run: az account get-access-token --scope https://codesigning.azure.net/.default --output none
+
       - name: Build and upload release packages
         if: matrix.package == 'tauri' && inputs.upload_release_assets == true
         uses: tauri-apps/tauri-action@v1
@@ -274,7 +298,7 @@ jobs:
           # page, which the updater's installMode "passive" still executes;
           # switching installMode to "quiet" (/S) would skip it entirely.
           updaterJsonPreferNsis: true
-          args: ${{ matrix.args }}
+          args: ${{ matrix.args }} ${{ steps.windows-signing.outputs.tauri-args }}
 
       - name: Install Flatpak tooling
         if: matrix.package == 'flatpak'
