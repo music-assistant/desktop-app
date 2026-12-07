@@ -6,6 +6,7 @@ OUT="$ROOT/packaging/flatpak/cargo-sources.json"
 LOCK="$ROOT/src-tauri/Cargo.lock"
 GEN_DIR="${TMPDIR:-/tmp}/flatpak-builder-tools-cargo"
 GEN="$GEN_DIR/cargo/flatpak-cargo-generator.py"
+GEN_REV=9d86d336a39b9af38b86f114b6ce5820fe260f91
 CHECK=0
 
 usage() {
@@ -27,11 +28,12 @@ if [[ ! -f "$LOCK" ]]; then
   exit 1
 fi
 
-if [[ ! -x "$GEN" ]]; then
+if [[ ! -x "$GEN" ]] || [[ "$(git -C "$GEN_DIR" rev-parse HEAD 2>/dev/null)" != "$GEN_REV" ]]; then
   rm -rf "$GEN_DIR"
-  git clone --depth 1 --filter=blob:none --sparse \
+  git clone --filter=blob:none --no-checkout --sparse \
     https://github.com/flatpak/flatpak-builder-tools.git "$GEN_DIR"
   git -C "$GEN_DIR" sparse-checkout set cargo
+  git -C "$GEN_DIR" checkout -q "$GEN_REV"
 fi
 
 VENV="$GEN_DIR/.venv"
@@ -48,8 +50,7 @@ then
   PYTHON="$VENV/bin/python"
 else
   python3 -m venv "$VENV"
-  "$VENV/bin/python" -m pip install --upgrade pip
-  "$VENV/bin/python" -m pip install 'aiohttp>=3.9.5,<4.0.0' 'tomlkit>=0.13.3,<1.0' 'PyYAML>=6.0.2,<7.0.0'
+  "$VENV/bin/python" -m pip install -r "$ROOT/packaging/flatpak/requirements.txt"
   PYTHON="$VENV/bin/python"
 fi
 

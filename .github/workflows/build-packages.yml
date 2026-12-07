@@ -229,11 +229,18 @@ jobs:
           TAURI_TOOLKIT_PATH="${XDG_CACHE_HOME:-$HOME/.cache}/tauri"
           mkdir -p "$TAURI_TOOLKIT_PATH"
           case "${{ matrix.rust_target }}" in
-            aarch64-unknown-linux-gnu) ARCH="aarch64" ;;
-            *) ARCH="x86_64" ;;
+            aarch64-unknown-linux-gnu)
+              ARCH="aarch64"
+              SHA256="620095110d693282b8ebeb244a95b5e911cf8f65f76c88b4b47d16ae6346fcff"
+              ;;
+            *)
+              ARCH="x86_64"
+              SHA256="c20cd71e3a4e3b80c3483cef793cda3f4e990aca14014d23c544ca3ce1270b4d"
+              ;;
           esac
           wget -q "https://github.com/linuxdeploy/linuxdeploy/releases/download/1-alpha-20251107-1/linuxdeploy-${ARCH}.AppImage" \
             -O "$TAURI_TOOLKIT_PATH/linuxdeploy-${ARCH}.AppImage"
+          echo "${SHA256}  $TAURI_TOOLKIT_PATH/linuxdeploy-${ARCH}.AppImage" | sha256sum -c -
           chmod +x "$TAURI_TOOLKIT_PATH/linuxdeploy-${ARCH}.AppImage"
 
       - name: Install tauri-cli

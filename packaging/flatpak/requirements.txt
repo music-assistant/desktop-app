@@ -1,0 +1,14 @@
+# Exact pins for flatpak-cargo-generator, resolved for Python 3.9 so one set works on 3.9+.
+aiohappyeyeballs==2.6.1
+aiohttp==3.13.5
+aiosignal==1.4.0
+async-timeout==5.0.1
+attrs==26.1.0
+frozenlist==1.8.0
+idna==3.20
+multidict==6.7.1
+propcache==0.4.1
+pyyaml==6.0.3
+tomlkit==0.15.3
+typing-extensions==4.16.0
+yarl==1.22.0
