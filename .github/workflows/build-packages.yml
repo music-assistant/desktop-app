@@ -161,10 +161,10 @@ jobs:
     environment: ${{ inputs.upload_release_assets && startsWith(matrix.platform, 'windows') && 'release' || '' }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: "lts/*"
           cache: "yarn"
@@ -209,12 +209,13 @@ jobs:
             xdg-utils
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
         with:
+          toolchain: stable
           targets: ${{ matrix.rust_target }}
 
       - name: Setup Rust cache
-        uses: swatinem/rust-cache@v2
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: "./src-tauri -> target"
 
@@ -237,7 +238,7 @@ jobs:
 
       - name: Install tauri-cli
         shell: bash
-        run: cargo install tauri-cli
+        run: cargo install tauri-cli --locked --version 2.12.4
 
       - name: Build packages
         if: matrix.package == 'tauri' && inputs.upload_release_assets == false
@@ -270,7 +271,7 @@ jobs:
 
       - name: Build and upload release packages
         if: matrix.package == 'tauri' && inputs.upload_release_assets == true
-        uses: tauri-apps/tauri-action@v1
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
         timeout-minutes: 60
         env:
           GITHUB_TOKEN: ${{ github.token }}
