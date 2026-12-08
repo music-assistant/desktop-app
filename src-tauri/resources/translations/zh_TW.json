@@ -50,7 +50,16 @@
       "page_load_timeout_message": "伺服器已回應，但其頁面未完成載入。請重試或編輯網址。",
       "launcher_restore_failed_message": "伺服器頁面未完成載入，無法開啟伺服器選擇視窗。請從應用程式選單使用切換伺服器以進行重試。",
       "retry_connection": "重試",
-      "edit_address": "編輯位址"
+      "edit_address": "編輯位址",
+      "connection_attempt_to": "連線至 {0} 失敗",
+      "dismiss_connection": "關閉",
+      "saved_servers": "已儲存的伺服器",
+      "no_saved_servers": "尚無已儲存的伺服器",
+      "load_saved_servers_error": "無法載入已儲存的伺服器。請選取重新整理再試一次。",
+      "remove_saved_server": "移除",
+      "remove_saved_server_at": "從已儲存的伺服器中移除位於 {1} 的 {0}",
+      "remove_saved_server_error": "無法移除已儲存的伺服器。請再試一次。",
+      "discovered_servers_already_saved": "所有找到的伺服器皆已儲存"
     },
     "settings": {
       "audio_device": "音訊裝置",

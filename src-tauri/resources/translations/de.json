@@ -50,7 +50,16 @@
       "page_load_timeout_message": "Der Server hat geantwortet, aber die Seite wurde nicht vollständig geladen. Bitte versuche es erneut oder ändere die Adresse.",
       "launcher_restore_failed_message": "Die Server-Seite wurde nicht vollständig geladen, und das Fenster zur Serverauswahl konnte nicht geöffnet werden. Verwende im App-Menü die Option „Server wechseln“, um es erneut zu versuchen.",
       "retry_connection": "Erneut versuchen",
-      "edit_address": "Adresse bearbeiten"
+      "edit_address": "Adresse bearbeiten",
+      "connection_attempt_to": "Verbindung zu {0} fehlgeschlagen",
+      "dismiss_connection": "Verwerfen",
+      "saved_servers": "Gespeicherte Server",
+      "no_saved_servers": "Noch keine gespeicherten Server",
+      "load_saved_servers_error": "Die gespeicherten Server konnten nicht geladen werden. Klicke auf „Aktualisieren“, um es erneut zu versuchen.",
+      "remove_saved_server": "Entfernen",
+      "remove_saved_server_at": "{0} unter {1} aus den gespeicherten Servern entfernen",
+      "remove_saved_server_error": "Der gespeicherte Server konnte nicht entfernt werden. Bitte versuche es erneut.",
+      "discovered_servers_already_saved": "Alle gefundenen Server sind bereits gespeichert"
     },
     "settings": {
       "audio_device": "Audiogerät",
