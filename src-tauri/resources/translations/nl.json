@@ -50,7 +50,16 @@
       "page_load_timeout_message": "De server heeft gereageerd, maar de pagina is niet volledig geladen. Probeer het opnieuw of pas het adres aan.",
       "launcher_restore_failed_message": "De serverpagina is niet volledig geladen en het venster voor het selecteren van een server kon niet worden geopend. Gebruik de optie ‘Van server wisselen’ in het app-menu om het opnieuw te proberen.",
       "retry_connection": "Opnieuw proberen",
-      "edit_address": "Adres bewerken"
+      "edit_address": "Adres bewerken",
+      "connection_attempt_to": "Verbinding met {0} mislukt",
+      "dismiss_connection": "Sluiten",
+      "saved_servers": "Opgeslagen servers",
+      "no_saved_servers": "Er zijn nog geen opgeslagen servers",
+      "load_saved_servers_error": "De opgeslagen servers konden niet worden geladen. Klik op ‘Vernieuwen’ om het opnieuw te proberen.",
+      "remove_saved_server": "Verwijderen",
+      "remove_saved_server_at": "Verwijder {0} op {1} uit de lijst met opgeslagen servers",
+      "remove_saved_server_error": "De opgeslagen server kon niet worden verwijderd. Probeer het nog eens.",
+      "discovered_servers_already_saved": "Alle gevonden servers zijn al opgeslagen"
     },
     "settings": {
       "audio_device": "Audioapparaat",

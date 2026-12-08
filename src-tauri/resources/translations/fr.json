@@ -1,0 +1,40 @@
+{
+  "desktop": {
+    "settings": {
+      "hide_dock_icon_when_hidden": "Masquer l'icône du Dock lorsque les fenêtres sont masquées",
+      "hide_dock_icon_when_hidden_description": "Nécessite l'icône de la barre de menus. L'icône du Dock reste visible même lorsque l'icône de la barre de menus est désactivée.",
+      "trace_logging_description": "Très bruyant. À activer uniquement lors de la reproduction active d'un problème.",
+      "audio_device_unavailable": "{0} (indisponible ; la lecture utilise les paramètres système par défaut)"
+    },
+    "mac_menu": {
+      "actual_size": "Taille réelle",
+      "zoom_in": "Zoomer",
+      "zoom_out": "Dézoomer"
+    },
+    "updater": {
+      "install_update": "Installer la mise à jour",
+      "remind_later": "Me le rappeller plus tard",
+      "skip_version": "Passer cette version",
+      "skip_save_failed_message": "Impossible d'enregistrer votre choix de ne pas paser cette mise à jour. Il pourrait apparaître encore au prochain lancement de l'application. Vérifiez les paramètres pour des avertissements d'enregistrements de fichiers et des instructions de récupération.",
+      "skip_save_failed_title": "Impossible de passer la mise à jour"
+    },
+    "downloads": {
+      "save_title": "Enregistrer le téléchargement",
+      "failed_title": "Échec du téléchargement",
+      "failed_message": "Le fichier n'a pas pu être téléchargé. Veuillez réessayer.",
+      "save_failed_title": "Impossible d'enregistrer le téléchargement",
+      "save_failed_message": "Le fichier n'a pas pu être enregistré à l'emplacement sélectionné. Vérifiez que l'emplacement est accessible en écriture et qu'il dispose de suffisamment d'espace libre, puis réessayez."
+    },
+    "launcher": {
+      "connection_attempt_to": "Connexion à {0} échouée",
+      "dismiss_connection": "Ignorer",
+      "saved_servers": "Serveurs sauvegardés",
+      "no_saved_servers": "Aucun serveur enregistré pour le moment",
+      "load_saved_servers_error": "Impossible de charger les serveurs sauvegardés. Sélectionnez Actualiser pour réessayer.",
+      "remove_saved_server": "Supprimer",
+      "remove_saved_server_at": "Supprimer {0} à {1} depuis les serveurs sauvegardés",
+      "remove_saved_server_error": "Impossible de supprimer le serveur enregistré. Veuillez réessayer.",
+      "discovered_servers_already_saved": "Tous les serveurs découverts sont déjà sauvegardés."
+    }
+  }
+}

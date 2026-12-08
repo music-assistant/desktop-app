@@ -50,7 +50,16 @@
       "page_load_timeout_message": "Servern svarade, men sidan hann inte laddas klart. Försök igen eller ändra adressen.",
       "launcher_restore_failed_message": "Serversidan hann inte laddas klart, och fönstret för val av server kunde inte öppnas. Använd alternativet ”Byt server” i appmenyn för att försöka igen.",
       "retry_connection": "Försök igen",
-      "edit_address": "Redigera adress"
+      "edit_address": "Redigera adress",
+      "connection_attempt_to": "Det gick inte att ansluta till {0}",
+      "dismiss_connection": "Avfärda",
+      "saved_servers": "Sparade servrar",
+      "no_saved_servers": "Inga sparade servrar ännu",
+      "load_saved_servers_error": "Det gick inte att läsa in sparade servrar. Välj Uppdatera för att försöka igen.",
+      "remove_saved_server": "Ta bort",
+      "remove_saved_server_at": "Ta bort {0} på {1} från sparade servrar",
+      "remove_saved_server_error": "Det gick inte att ta bort den sparade servern. Försök igen.",
+      "discovered_servers_already_saved": "Alla identifierade servrar är redan sparade"
     },
     "settings": {
       "audio_device": "Ljudenhet",

@@ -50,7 +50,16 @@
       "page_load_timeout_message": "El servidor ha respondido, pero su página no terminó de cargarse. Vuelve a intentarlo o edita la dirección.",
       "launcher_restore_failed_message": "La página del servidor no terminó de cargarse y no se pudo abrir la ventana de selección del servidor. Usa Cambiar servidor en el menú de la aplicación para volver a intentarlo.",
       "retry_connection": "Reintentar",
-      "edit_address": "Editar dirección"
+      "edit_address": "Editar dirección",
+      "connection_attempt_to": "No se ha podido establecer la conexión con {0}",
+      "dismiss_connection": "Descartar",
+      "saved_servers": "Servidores guardados",
+      "no_saved_servers": "Todavía no hay servidores guardados",
+      "load_saved_servers_error": "No se han podido cargar los servidores guardados. Selecciona «Actualizar» para volver a intentarlo.",
+      "remove_saved_server": "Eliminar",
+      "remove_saved_server_at": "Eliminar {0} de {1} de los servidores guardados",
+      "remove_saved_server_error": "No se ha podido eliminar el servidor guardado. Inténtalo de nuevo.",
+      "discovered_servers_already_saved": "Todos los servidores detectados ya están guardados"
     },
     "settings": {
       "audio_device": "Dispositivo de audio",
