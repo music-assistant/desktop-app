@@ -94,6 +94,7 @@ objc2-media-player = "0.3.2"
 # Let CPAL request RTKit scheduling for eligible ALSA devices.
 cpal = { version = "0.18.2", features = ["realtime-dbus"] }
 gdk = "0.18"
+webkit2gtk = { version = "2", features = ["v2_34"] }
 libpulse-binding = "2.28"
 zbus = "5.16"
 
