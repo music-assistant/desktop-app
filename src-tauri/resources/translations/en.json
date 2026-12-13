@@ -186,6 +186,7 @@
       "preferences": "Preferences...",
       "previous": "⏮ Previous",
       "relaunch": "Relaunch",
+      "reload_interface": "Reload interface",
       "settings": "Settings...",
       "open_settings": "Open Settings",
       "setting_save_failed_title": "Setting not changed",

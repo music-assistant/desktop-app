@@ -145,6 +145,8 @@ chmod +x Music.Assistant_*.AppImage
 
 If the app does not connect, playback controls stop responding, or the app crashes, please include logs when opening an [issue](https://github.com/music-assistant/desktop-app/issues/new/choose).
 
+If the main window is blank or stops responding, try **Reload interface** from the tray or menu bar. This refreshes the current page without restarting the Companion. Unsaved edits may be lost. If the page still doesn’t respond, try **Relaunch**.
+
 #### Settings file recovery
 
 If the settings file cannot be read or contains invalid JSON or invalid setting values at startup, the app uses defaults for that run and leaves the original file untouched. All settings saves remain blocked for the rest of that run, even if you repair or remove the file while the app is running. The application log identifies the file and, for invalid content, the line and column of the error. Quit the app before repairing the file, then restart it to load your corrected settings and enable saving again. Removing the file instead resets settings to defaults on the next restart. A file that becomes unreadable or invalid after a successful startup is also protected from being overwritten while that problem persists.

@@ -2075,6 +2075,11 @@ pub fn run() {
             let separator_playback = PredefinedMenuItem::separator(app)?;
             let show = MenuItemBuilder::with_id("show", i18n::tr("common.actions.show")).build(app)?;
             let hide = MenuItemBuilder::with_id("hide", i18n::tr("common.actions.hide")).build(app)?;
+            let reload_interface = MenuItemBuilder::with_id(
+                "reload_interface",
+                i18n::tr("desktop.tray.reload_interface"),
+            )
+            .build(app)?;
             let switch_server =
                 MenuItemBuilder::with_id("switch_server", i18n::tr("desktop.tray.switch_server"))
                     .build(app)?;
@@ -2138,6 +2143,7 @@ pub fn run() {
                     &separator_playback,
                     &show,
                     &hide,
+                    &reload_interface,
                     &switch_server,
                     &separator2,
                     &discord_rpc_item,
@@ -2178,6 +2184,15 @@ pub fn run() {
                     "show" | "now_playing" => {
                         if let Err(error) = show_app_window(app) {
                             log::error!("[Window] Could not show application window: {error}");
+                        }
+                    }
+                    "reload_interface" => {
+                        let Some(window) = current_app_window(app) else {
+                            log::warn!("[Window] No application window to reload");
+                            return;
+                        };
+                        if let Err(error) = window.reload() {
+                            log::error!("[Window] Could not reload interface: {error}");
                         }
                     }
                     "switch_server" => {
