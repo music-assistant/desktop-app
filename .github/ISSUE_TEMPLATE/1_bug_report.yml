@@ -1,0 +1,89 @@
+name: Desktop Companion bug report
+description: Report a bug in the installed Music Assistant Desktop Companion.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for the Music Assistant Desktop Companion installed on Windows, macOS, or Linux.
+
+        If you use Music Assistant in a browser, as a browser-installed web app, or inside Home Assistant, use [Music Assistant Support](https://github.com/music-assistant/support/issues/new/choose). For the dedicated Android or iOS app, use the [mobile app issue tracker](https://github.com/music-assistant/mobile-app/issues/new/choose).
+
+        If the same problem happens in a regular browser connected to the same Music Assistant server, it usually belongs in Music Assistant Support. If you’re unsure or can’t check, tell us below.
+
+  - type: checkboxes
+    id: desktop-companion
+    attributes:
+      label: Confirm you’re using the Desktop Companion
+      options:
+        - label: I reproduced this in the installed Music Assistant Desktop Companion, not just in a browser or the Home Assistant app.
+          required: true
+
+  - type: input
+    id: companion-version
+    attributes:
+      label: Companion version
+      description: Check **About** in the Companion’s tray or menu bar. Give the version number, not “latest.” If it won’t open, give the installer filename if you have it.
+    validations:
+      required: true
+
+  - type: input
+    id: operating-system
+    attributes:
+      label: Operating system and install method
+      description: Give the OS version and how you installed the Companion. On Linux, include Wayland or X11 if known.
+      placeholder: e.g. Ubuntu 26.04, Flatpak, Wayland; Windows 11, MSI; macOS 26, DMG
+    validations:
+      required: true
+
+  - type: input
+    id: server-version
+    attributes:
+      label: Music Assistant server version
+      description: Check **Settings → About** in Music Assistant. If the Companion fails before you can connect and you don’t know the server version, say so.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: browser-reproduction
+    attributes:
+      label: Does it also happen in a regular browser?
+      description: If possible, try using the same Music Assistant server in a regular browser.
+      options:
+        - No, only in the Companion
+        - Yes, in both
+        - Not tested
+        - Not applicable (for example, a tray, install, or startup issue)
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened, and what did you expect?
+      description: Describe what you saw and what should have happened instead. A screenshot can help, but please describe the problem in text too.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction-steps
+    attributes:
+      label: Steps to reproduce
+      description: List the steps from opening the app to seeing the problem. If it’s intermittent, say how often it happens and what you were doing just before it happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Companion logs or crash output
+      description: |
+        From the Companion tray or menu bar, open **Settings**, enable **Debug logging**, and reproduce the problem. Then use **Open log file** in the tray or menu bar and paste or attach the relevant log output. For audio dropouts or glitches, enable **Trace logging** as well.
+
+        If you can’t collect a log, explain why and include any startup or crash output you have. See the [troubleshooting guide](https://github.com/music-assistant/desktop-app#troubleshooting) for more help. Remove tokens, passwords, and private URLs before posting.
+    validations:
+      required: true
+
+  - type: markdown
+    attributes:
+      value: |
+        Reports missing the information needed to investigate may be closed. If you can provide it later, add it to the issue and ask us to reopen it.
