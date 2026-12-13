@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Music Assistant Support (web interface, server, and players)
+    url: https://github.com/music-assistant/support/issues/new/choose
+    about: Use this for issues outside the installed Desktop Companion, including bugs that also happen in a regular browser.
+  - name: Music Assistant mobile app (Android and iOS)
+    url: https://github.com/music-assistant/mobile-app/issues/new/choose
+    about: Report issues with the dedicated Music Assistant mobile app.
+  - name: Questions and how-to help
+    url: https://github.com/music-assistant/support/discussions/categories/q-a
+    about: Ask for help using Music Assistant rather than reporting a bug.

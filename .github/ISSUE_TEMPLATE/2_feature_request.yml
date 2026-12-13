@@ -1,0 +1,21 @@
+name: Desktop Companion feature request
+description: Suggest an improvement to the installed Music Assistant Desktop Companion.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form for changes specific to the installed Desktop Companion, such as tray behavior, keyboard shortcuts, or desktop integration. For features in the shared Music Assistant interface or server, use [Music Assistant feature requests and ideas](https://github.com/music-assistant/support/discussions/categories/feature-requests-and-ideas).
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe what you want to do and what gets in the way today.
+    validations:
+      required: true
+
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: What would help?
+      description: If you have a suggestion, describe how you’d like the Companion to behave.
