@@ -1047,6 +1047,8 @@ fn replace_with_launcher(
         let _ = new_window.destroy();
         return Ok(false);
     }
+    #[cfg(target_os = "linux")]
+    linux_graphics::monitor_web_process(&new_window);
     enable_back_forward_navigation_gestures(&new_window);
     #[cfg(target_os = "macos")]
     show_dock_before_window(app);
@@ -2037,6 +2039,8 @@ pub fn run() {
             .inner_size(800.0, 600.0)
             .build()?;
 
+            #[cfg(target_os = "linux")]
+            linux_graphics::monitor_web_process(&main_window);
             restore_app_window_geometry(&main_window);
             enable_back_forward_navigation_gestures(&main_window);
 

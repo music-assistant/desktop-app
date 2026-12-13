@@ -85,6 +85,10 @@ pub(crate) struct EarlyGraphicsState {
 #[cfg(target_os = "linux")]
 pub(crate) struct GraphicsReport {
     early: EarlyGraphicsState,
+    display_type: String,
+    desktop: String,
+    session: String,
+    xwayland: bool,
     dmabuf_override: bool,
     dmabuf_disable_reason: Option<&'static str>,
 }
@@ -121,6 +125,14 @@ pub(crate) fn after_gtk(early: EarlyGraphicsState) -> GraphicsReport {
     let menu_prefix = std::env::var("XDG_MENU_PREFIX").ok();
     let wayland_display = std::env::var("WAYLAND_DISPLAY").ok();
 
+    let display_type = display_type.as_ref().map(|type_| type_.name());
+    let xwayland = runs_under_xwayland(
+        display_type,
+        session_type.as_deref(),
+        wayland_display.as_deref(),
+        early.wayland_socket_present,
+    );
+
     // Keep the existing narrowly scoped DMABUF policy and honor overrides.
     let dmabuf_override = std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_some();
     let dmabuf_disable_reason = (!dmabuf_override)
@@ -131,12 +143,7 @@ pub(crate) fn after_gtk(early: EarlyGraphicsState) -> GraphicsReport {
                     .as_deref()
                     .and_then(parse_major_minor)
                     .is_some_and(|version| version < (2, 46)),
-                runs_under_xwayland(
-                    display_type.as_ref().map(|type_| type_.name()),
-                    session_type.as_deref(),
-                    wayland_display.as_deref(),
-                    early.wayland_socket_present,
-                ),
+                xwayland,
                 session_type.as_deref(),
                 current_desktop.as_deref(),
                 session_desktop.as_deref(),
@@ -149,6 +156,12 @@ pub(crate) fn after_gtk(early: EarlyGraphicsState) -> GraphicsReport {
     }
     GraphicsReport {
         early,
+        display_type: display_type.unwrap_or("unknown").to_owned(),
+        desktop: current_desktop
+            .or(session_desktop)
+            .unwrap_or_else(|| "unknown".into()),
+        session: session_type.unwrap_or_else(|| "unknown".into()),
+        xwayland,
         dmabuf_override,
         dmabuf_disable_reason,
     }
@@ -157,7 +170,26 @@ pub(crate) fn after_gtk(early: EarlyGraphicsState) -> GraphicsReport {
 #[cfg(target_os = "linux")]
 impl GraphicsReport {
     pub(crate) fn log(self) {
-        log::info!("[LinuxWebView] Leaving GDK_BACKEND unchanged");
+        log::info!(
+            "[LinuxWebView] WebKitGTK {}; desktop={:?}, session={:?}, GTK display={}, XWayland detected={}",
+            self.early.webkit_version.as_deref().unwrap_or("unknown"),
+            self.desktop,
+            self.session,
+            self.display_type,
+            self.xwayland
+        );
+        let switch = |name| match std::env::var(name) {
+            Ok(value) if value == "0" => "0",
+            Ok(value) if value == "1" => "1",
+            Err(std::env::VarError::NotPresent) => "unset",
+            _ => "other",
+        };
+        log::info!(
+            "[LinuxWebView] WEBKIT_DISABLE_COMPOSITING_MODE={}, WEBKIT_DISABLE_DMABUF_RENDERER={}, __NV_DISABLE_EXPLICIT_SYNC={}",
+            switch("WEBKIT_DISABLE_COMPOSITING_MODE"),
+            switch("WEBKIT_DISABLE_DMABUF_RENDERER"),
+            switch("__NV_DISABLE_EXPLICIT_SYNC")
+        );
         if self.early.explicit_sync_override {
             log::info!("[LinuxWebView] __NV_DISABLE_EXPLICIT_SYNC already set; leaving explicit value unchanged");
         } else if self.early.disabled_explicit_sync {
@@ -178,8 +210,40 @@ impl GraphicsReport {
         match (self.dmabuf_override, self.dmabuf_disable_reason) {
             (true, _) => log::info!("[LinuxWebView] WEBKIT_DISABLE_DMABUF_RENDERER already set; leaving explicit value unchanged. If the app crashes or shows a blank window, try the opposite value."),
             (false, Some(reason)) => log::info!("[LinuxWebView] Set WEBKIT_DISABLE_DMABUF_RENDERER=1 ({reason}). If the app crashes on startup, try WEBKIT_DISABLE_DMABUF_RENDERER=0 or unset it."),
-            (false, None) => log::info!("[LinuxWebView] Leaving WebKitGTK DMABUF renderer enabled. If the app crashes or shows a blank window, try WEBKIT_DISABLE_DMABUF_RENDERER=1."),
+            (false, None) => log::info!("[LinuxWebView] Leaving DMA-BUF rendering at the WebKitGTK default. If the app crashes or shows a blank window, try WEBKIT_DISABLE_DMABUF_RENDERER=1."),
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn monitor_web_process(window: &tauri::WebviewWindow) {
+    use std::{cell::Cell, rc::Rc, time::Instant};
+    use webkit2gtk::WebViewExt;
+
+    let result = window.with_webview(|webview| {
+        let view = webview.inner();
+        let unresponsive_since = Rc::new(Cell::new(None::<Instant>));
+        let timer = Rc::clone(&unresponsive_since);
+        view.connect_is_web_process_responsive_notify(move |view| {
+            if view.is_web_process_responsive() {
+                if let Some(start) = timer.take() {
+                    log::info!(
+                        "[LinuxWebView] Main web process became responsive again after {:.1}s",
+                        start.elapsed().as_secs_f64()
+                    );
+                }
+            } else if timer.get().is_none() {
+                timer.set(Some(Instant::now()));
+                log::warn!("[LinuxWebView] Main web process became unresponsive");
+            }
+        });
+        view.connect_web_process_terminated(move |_, reason| {
+            unresponsive_since.set(None);
+            log::error!("[LinuxWebView] Main web process terminated: {reason:?}");
+        });
+    });
+    if let Err(error) = result {
+        log::warn!("[LinuxWebView] Could not monitor the main web process: {error}");
     }
 }
 

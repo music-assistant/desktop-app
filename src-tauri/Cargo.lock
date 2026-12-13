@@ -2829,6 +2829,7 @@ dependencies = [
  "tokio-tungstenite",
  "ureq",
  "uuid 1.29.0",
+ "webkit2gtk",
  "windows 0.61.3",
  "windows-core 0.61.2",
  "zbus",
