@@ -22,7 +22,7 @@
     "discord": {
       "download_companion": "Hämta den kompletterande appen",
       "unknown_artist": "Okänd artist",
-      "unknown_track": "Okänt spår"
+      "unknown_track": "Okänd låt"
     },
     "launcher": {
       "connect_to_previous_server": "Anslut till föregående server",
@@ -70,7 +70,7 @@
       "close_to_tray": "Stäng till systemfältet",
       "close_to_tray_description": "Minimera till systemfältet när fönstret stängs istället för att avsluta programmet",
       "discord_rich_presence": "Utökad Discord-status",
-      "discord_rich_presence_description": "Visa det spår som spelas just nu i din Discord-status",
+      "discord_rich_presence_description": "Visa den låt som spelas just nu i din Discord-status",
       "enable_native_audio_player": "Aktivera den inbyggda ljudspelaren",
       "enable_native_audio_player_description": "Använd den inbyggda Sendspin-klienten för ljuduppspelning",
       "integrations": "Integrationer",
@@ -84,7 +84,7 @@
       "show_menubar_icon": "Visa ikon i menyraden",
       "show_menubar_icon_description": "Visa en ikon i systemfältet\/menyraden",
       "show_now_playing_title": "Visa titel som spelas nu",
-      "show_now_playing_title_description": "Visa spårtext bredvid ikonen i systemfältet\/menyraden",
+      "show_now_playing_title_description": "Visa låttext bredvid ikonen i systemfältet\/menyraden",
       "start_minimized": "Start minimerad",
       "start_minimized_description": "Starta appen minimerad till systemfältet",
       "sync_delay": "Synkroniseringsfördröjning",
@@ -134,7 +134,8 @@
       "switch_server": "Byt server...",
       "open_settings": "Öppna inställningar",
       "setting_save_failed_title": "Inställningen har inte ändrats",
-      "setting_save_failed_message": "Ändringen kunde inte sparas, så Discord Rich Presence har inte ändrats. Öppna Inställningar för att se om det finns någon varning om inställningsfilen och instruktioner för återställning. Om ingen varning visas, kontrollera programloggen för mer information."
+      "setting_save_failed_message": "Ändringen kunde inte sparas, så Discord Rich Presence har inte ändrats. Öppna Inställningar för att se om det finns någon varning om inställningsfilen och instruktioner för återställning. Om ingen varning visas, kontrollera programloggen för mer information.",
+      "reload_interface": "Ladda om gränssnittet"
     },
     "dialog": {
       "companion_server_message": "Music Assistant kunde inte verifiera stödet för den kompletterande appen. Anslutningen fortsätter, men den här enheten kanske inte visar appens ikon.",

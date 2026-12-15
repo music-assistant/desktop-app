@@ -134,7 +134,8 @@
       "switch_server": "切換伺服器...",
       "open_settings": "開啟設定",
       "setting_save_failed_title": "設定未變更",
-      "setting_save_failed_message": "變更無法儲存，因此 Discord Rich Presence 未進行變更。請開啟設定以檢查設定檔警告及復原說明。若未出現任何警告，請參閱應用程式日誌以了解詳情。"
+      "setting_save_failed_message": "變更無法儲存，因此 Discord Rich Presence 未進行變更。請開啟設定以檢查設定檔警告及復原說明。若未出現任何警告，請參閱應用程式日誌以了解詳情。",
+      "reload_interface": "重新載入介面"
     },
     "dialog": {
       "companion_server_message": "Music Assistant 無法驗證配套應用程式的支援狀態。連線將繼續進行，但此裝置可能不會顯示應用程式實體章。",

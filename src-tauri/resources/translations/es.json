@@ -134,7 +134,8 @@
       "switch_server": "Cambiar de servidor...",
       "open_settings": "Abrir ajustes",
       "setting_save_failed_title": "Ajuste no modificado",
-      "setting_save_failed_message": "No se han podido guardar los cambios, por lo que Discord Rich Presence no ha cambiado. Abre Ajustes para comprobar si hay alguna advertencia sobre el archivo de configuración e instrucciones para recuperarlo. Si no aparece ninguna advertencia, consulta el registro de la aplicación para obtener más detalles."
+      "setting_save_failed_message": "No se han podido guardar los cambios, por lo que Discord Rich Presence no ha cambiado. Abre Ajustes para comprobar si hay alguna advertencia sobre el archivo de configuración e instrucciones para recuperarlo. Si no aparece ninguna advertencia, consulta el registro de la aplicación para obtener más detalles.",
+      "reload_interface": "Recargar la interfaz"
     },
     "dialog": {
       "companion_server_message": "Music Assistant no ha podido verificar la compatibilidad con la aplicación complementaria. La conexión continuará, pero es posible que este dispositivo no muestre el distintivo de la aplicación.",

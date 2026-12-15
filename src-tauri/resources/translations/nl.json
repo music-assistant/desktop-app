@@ -134,7 +134,8 @@
       "switch_server": "Van server wisselen...",
       "open_settings": "Open instellingen",
       "setting_save_failed_title": "Instelling niet gewijzigd",
-      "setting_save_failed_message": "De wijziging kon niet worden opgeslagen, dus Discord Rich Presence is niet gewijzigd. Open ‘Instellingen’ om te controleren of er een waarschuwing over het instellingenbestand staat en of er herstelinstructies zijn. Als er geen waarschuwing verschijnt, kijk dan in het applicatielogboek voor meer informatie."
+      "setting_save_failed_message": "De wijziging kon niet worden opgeslagen, dus Discord Rich Presence is niet gewijzigd. Open ‘Instellingen’ om te controleren of er een waarschuwing over het instellingenbestand staat en of er herstelinstructies zijn. Als er geen waarschuwing verschijnt, kijk dan in het applicatielogboek voor meer informatie.",
+      "reload_interface": "Interface herladen"
     },
     "dialog": {
       "companion_server_message": "Music Assistant kon de ondersteuning voor de app niet verifiëren. De app blijft verbonden, maar het kan zijn dat op dit apparaat het app-pictogram niet wordt weergegeven.",
