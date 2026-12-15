@@ -134,7 +134,8 @@
       "switch_server": "Server wechseln...",
       "open_settings": "Einstellungen öffnen",
       "setting_save_failed_title": "Einstellung nicht geändert",
-      "setting_save_failed_message": "Die Änderung konnte nicht gespeichert werden, daher hat sich „Discord Rich Presence“ nicht geändert. Öffne die Einstellungen, um zu prüfen, ob eine Warnung bezüglich der Einstellungsdatei vorliegt, und um Anweisungen zur Wiederherstellung zu erhalten. Wenn keine Warnung angezeigt wird, überprüfe das Anwendungsprotokoll auf weitere Details."
+      "setting_save_failed_message": "Die Änderung konnte nicht gespeichert werden, daher hat sich „Discord Rich Presence“ nicht geändert. Öffne die Einstellungen, um zu prüfen, ob eine Warnung bezüglich der Einstellungsdatei vorliegt, und um Anweisungen zur Wiederherstellung zu erhalten. Wenn keine Warnung angezeigt wird, überprüfe das Anwendungsprotokoll auf weitere Details.",
+      "reload_interface": "Benutzeroberfläche neu laden"
     },
     "dialog": {
       "companion_server_message": "Music Assistant konnte die Unterstützung durch die Companion-App nicht überprüfen. Die Verbindung wird zwar hergestellt, aber auf diesem Gerät wird möglicherweise kein App-Badge angezeigt.",
