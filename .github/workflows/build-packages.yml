@@ -159,6 +159,11 @@ jobs:
     runs-on: ${{ matrix.platform }}
     # Only Windows release legs bind to the environment Azure's federated credential trusts.
     environment: ${{ inputs.upload_release_assets && startsWith(matrix.platform, 'windows') && 'release' || '' }}
+    env:
+      # With CI=true, Tauri skips the Finder script that lays out the DMG
+      # window, and the DMG opens without its background and icon positions.
+      # The macOS runners have a desktop session the script can run in.
+      TAURI_BUNDLER_DMG_IGNORE_CI: true
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
