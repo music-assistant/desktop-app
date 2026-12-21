@@ -202,6 +202,14 @@ Check the [CONTRIBUTING.md](CONTRIBUTING.md) file.
 
 [Apache-2.0](LICENSE)
 
+### Translation management
+
+We use Lokalise to manage the translations of the Music Assistant desktop app.
+
+[<img src="https://github.com/lokalise/i18n-ally/raw/screenshots/lokalise-logo.png?raw=true" alt="Lokalise logo" width="275px">](https://lokalise.com)
+
+To help translate the app into your language, see https://contributors.music-assistant.io/without-code/translate/.
+
 ---
 
 [![A project from the Open Home Foundation](https://www.openhomefoundation.org/badges/ohf-project.png)](https://www.openhomefoundation.org/)
