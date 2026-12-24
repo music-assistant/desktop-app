@@ -139,6 +139,16 @@ fn selected_page_loaded(base: &tauri::Url, current: &tauri::Url) -> bool {
             || current.path() == base.path().trim_end_matches('/'))
 }
 
+/// The address to save once `current` shows the server picked at `base`, or `None` on any other page.
+fn connected_address(base: &tauri::Url, current: &tauri::Url) -> Option<tauri::Url> {
+    let mut address = base.clone();
+    // An address typed without a scheme starts with http, which the server can redirect to https.
+    if current.scheme() == "https" {
+        address.set_scheme("https").ok()?;
+    }
+    selected_page_loaded(&address, current).then_some(address)
+}
+
 fn visible_document_matches(current: &tauri::Url, document_origin: &str) -> bool {
     matches!(current.scheme(), "http" | "https")
         && current.origin().ascii_serialization() == document_origin
@@ -422,12 +432,12 @@ pub fn acknowledge_initial_navigation(window: tauri::WebviewWindow, document_ori
         return;
     };
     // A sign-in page disarms the timeout, but retains the selected address for a later return.
-    if !selected_page_loaded(&base, &current) {
+    let Some(address) = connected_address(&base, &current).map(String::from) else {
         return;
-    }
+    };
     let result = crate::settings::update_settings(|settings| {
-        crate::settings::save_connected_server(settings, &pending.url, pending.name.as_deref());
-        settings.last_server_url = Some(pending.url.clone());
+        crate::settings::save_connected_server(settings, &address, pending.name.as_deref());
+        settings.last_server_url = Some(address.clone());
         settings.last_server_name.clone_from(&pending.name);
     });
     if let Err(e) = result {
@@ -743,6 +753,41 @@ mod tests {
             &base,
             &tauri::Url::parse("https://example.org/music").unwrap()
         ));
+    }
+
+    #[test]
+    fn redirect_to_https_on_the_same_host_is_saved_as_the_selected_server() {
+        for (picked, shown, saved) in [
+            (
+                "http://example.org/music",
+                "https://example.org/music/login",
+                Some("https://example.org/music/"),
+            ),
+            (
+                "http://example.org:8095",
+                "https://example.org:8095/",
+                Some("https://example.org:8095/"),
+            ),
+            (
+                "http://example.org",
+                "http://example.org/",
+                Some("http://example.org/"),
+            ),
+            ("http://example.org", "https://other.example.org/", None),
+            ("http://example.org:8095", "https://example.org/", None),
+            ("http://example.org/music", "https://example.org/auth", None),
+            ("https://example.org", "http://example.org/", None),
+        ] {
+            let address = connected_address(
+                &parse_base(picked).unwrap(),
+                &tauri::Url::parse(shown).unwrap(),
+            );
+            assert_eq!(
+                address.as_ref().map(tauri::Url::as_str),
+                saved,
+                "{picked} to {shown}"
+            );
+        }
     }
 
     #[test]
