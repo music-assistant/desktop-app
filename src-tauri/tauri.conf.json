@@ -38,6 +38,14 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "macOS": {
+      "dmg": {
+        "background": "dmg-background.tiff",
+        "windowSize": { "width": 660, "height": 400 },
+        "appPosition": { "x": 184, "y": 167 },
+        "applicationFolderPosition": { "x": 475, "y": 167 }
+      }
+    },
     "windows": {
       "nsis": {
         "installerHooks": "./windows/hooks.nsi"
