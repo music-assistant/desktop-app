@@ -1161,11 +1161,18 @@ fn player_volume_origin(url: &tauri::Url) -> Option<String> {
     is_player_origin(url).then(|| url.origin().ascii_serialization())
 }
 
+#[cfg(target_os = "macos")]
 fn is_player_origin(url: &tauri::Url) -> bool {
     matches!(url.scheme(), "http" | "https")
         && url.host_str().is_some()
         && !(url.host_str() == Some("tauri.localhost")
             || url.host_str() == Some("localhost") && url.port() == Some(1420))
+}
+
+fn is_selected_server(url: &tauri::Url, selected: Option<&str>) -> bool {
+    selected
+        .and_then(|selected| tauri::Url::parse(selected).ok())
+        .is_some_and(|selected| selected.origin() == url.origin())
 }
 
 #[cfg(target_os = "macos")]
@@ -1658,7 +1665,11 @@ async fn start_room_correction_capture(
     let window = current_app_window(webview.app_handle()).ok_or("App window unavailable")?;
     let url = window.url().map_err(|err| err.to_string())?;
     let caller_url = webview.url().map_err(|err| err.to_string())?;
-    if webview.label() != window.label() || caller_url != url || !is_player_origin(&url) {
+    let selected = settings::get_settings().last_server_url;
+    if webview.label() != window.label()
+        || caller_url != url
+        || !is_selected_server(&url, selected.as_deref())
+    {
         return Err("Capture request came from an untrusted page".to_string());
     }
     room_correction::start(session_id, device_id, channel, stops_seen).await
@@ -2789,6 +2800,29 @@ mod tests {
                 player_volume_origin(&tauri::Url::parse(other).unwrap()).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn capture_is_limited_to_the_selected_server() {
+        let page = tauri::Url::parse("https://music.example:8095/ma/#/settings").unwrap();
+        assert!(is_selected_server(
+            &page,
+            Some("https://music.example:8095/ma/")
+        ));
+        assert!(!is_selected_server(&page, None));
+        assert!(!is_selected_server(&page, Some("not a URL")));
+        assert!(!is_selected_server(
+            &page,
+            Some("http://music.example:8095/ma/")
+        ));
+        assert!(!is_selected_server(
+            &page,
+            Some("https://music.example:9095/ma/")
+        ));
+        assert!(!is_selected_server(
+            &page,
+            Some("https://elsewhere.example:8095/ma/")
+        ));
     }
 
     #[test]
