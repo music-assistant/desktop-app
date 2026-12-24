@@ -1200,16 +1200,26 @@ fn dispatch_volume_request(
 }
 
 #[cfg(target_os = "macos")]
-fn dispatch_playlist_request(request_id: &str, playlist: &str) -> Result<String, String> {
-    eval_on_player_page(|origin| playlist_request_script(origin, request_id, playlist))
+fn dispatch_playlist_request(
+    request_id: &str,
+    playlist: &str,
+    timeout: Duration,
+) -> Result<String, String> {
+    eval_on_player_page(|origin| playlist_request_script(origin, request_id, playlist, timeout))
 }
 
 #[cfg(target_os = "macos")]
-fn playlist_request_script(origin: &str, request_id: &str, playlist: &str) -> String {
+fn playlist_request_script(
+    origin: &str,
+    request_id: &str,
+    playlist: &str,
+    timeout: Duration,
+) -> String {
     // The name comes from the script's author, and JSON is a JavaScript literal.
     let playlist = serde_json::Value::from(playlist);
+    let timeout_ms = timeout.as_millis();
     format!(
-        "if (window === window.top && location.origin === {origin:?}) {{ const handler = window.__COMPANION_PLAY_PLAYLIST__; if (typeof handler === 'function') {{ Promise.resolve().then(() => handler({request_id:?}, {playlist})).catch(() => {{}}); }} else {{ window.__TAURI__?.core.invoke('complete_applescript_playlist', {{requestId:{request_id:?}, error:'Connected frontend does not support playing playlists from AppleScript'}}); }} }}",
+        "if (window === window.top && location.origin === {origin:?}) {{ const handler = window.__COMPANION_PLAY_PLAYLIST__; if (typeof handler === 'function') {{ Promise.resolve().then(() => handler({request_id:?}, {playlist}, {timeout_ms})).catch(() => {{}}); }} else {{ window.__TAURI__?.core.invoke('complete_applescript_playlist', {{requestId:{request_id:?}, error:'The Music Assistant server is too old to play playlists from AppleScript, or its page is still loading'}}); }} }}",
     )
 }
 
@@ -1222,18 +1232,17 @@ fn wake_player_page() {
     }
 }
 
+#[cfg(target_os = "macos")]
+const NOT_CONNECTED: &str = "Not connected to a Music Assistant server";
+
 /// Run a script on the connected player page and return the page's origin, which
 /// `script` receives to check that the page did not change in the meantime.
 #[cfg(target_os = "macos")]
 fn eval_on_player_page(script: impl FnOnce(&str) -> String) -> Result<String, String> {
-    let app = APP_HANDLE
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("App unavailable")?;
+    let app = APP_HANDLE.lock().unwrap().clone().ok_or(NOT_CONNECTED)?;
     let window = current_app_window(&app).ok_or("Player window unavailable")?;
     let url = window.url().map_err(|err| err.to_string())?;
-    let origin = player_page_origin(&url).ok_or("Connected player page unavailable")?;
+    let origin = player_page_origin(&url).ok_or(NOT_CONNECTED)?;
     window
         .eval(script(&origin))
         .map_err(|err| err.to_string())?;
@@ -1281,6 +1290,25 @@ fn dispatch_player_command(command: &str) {
     }
 }
 
+/// Let `AppleScript` drive the same player commands as the OS media controls (e.g.
+/// `tell application "Music Assistant" to pause`). Runs at startup, so that scripts
+/// get an error instead of silence while no server is connected.
+#[cfg(target_os = "macos")]
+fn init_applescript(app: tauri::AppHandle) {
+    applescript::init(
+        Arc::new(|command| {
+            log::info!("[AppleScript] command: {command}");
+            dispatch_player_command(command);
+        }),
+        Arc::new(dispatch_volume_request),
+        Arc::new(dispatch_playlist_request),
+        Arc::new(wake_player_page),
+        Arc::new(move |f| {
+            let _ = app.run_on_main_thread(f);
+        }),
+    );
+}
+
 /// Start all background services (tray tooltip updates, Discord RPC, media controls)
 fn start_services(app_handle: tauri::AppHandle) {
     // Store app handle for media controls callback
@@ -1322,20 +1350,6 @@ fn start_services(app_handle: tauri::AppHandle) {
                 }
             })
         };
-
-        // On macOS, let AppleScript drive the same player commands as the OS
-        // media controls (e.g. `tell application "Music Assistant" to pause`).
-        #[cfg(target_os = "macos")]
-        applescript::init(
-            Arc::new(|command| {
-                log::info!("[AppleScript] command: {command}");
-                dispatch_player_command(command);
-            }),
-            Arc::new(dispatch_volume_request),
-            Arc::new(dispatch_playlist_request),
-            Arc::new(wake_player_page),
-            dispatch.clone(),
-        );
 
         // Initialize media controls with callback for control events
         media_controls::init(
@@ -2055,6 +2069,8 @@ pub fn run() {
                 log::error!("[Settings] {error} Restart the app after repairing or removing the settings file before saving settings.");
             }
             i18n::init(app.handle());
+            #[cfg(target_os = "macos")]
+            init_applescript(app.handle().clone());
 
             // Replace Tauri's default (hardcoded-English) menu bar with one
             // built from translated labels
@@ -2800,9 +2816,14 @@ mod tests {
     #[test]
     fn playlist_name_cannot_leave_its_script_literal() {
         let name = "Rock \"n\" 'roll' \\ \n\u{301}";
-        let script = playlist_request_script("https://player.example", "request-1", name);
+        let script = playlist_request_script(
+            "https://player.example",
+            "request-1",
+            name,
+            Duration::from_secs(90),
+        );
         let literal = serde_json::to_string(name).unwrap();
-        assert!(script.contains(&format!("handler(\"request-1\", {literal})")));
+        assert!(script.contains(&format!("handler(\"request-1\", {literal}, 90000)")));
         assert!(!script.contains('\n'));
     }
 

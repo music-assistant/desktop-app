@@ -30,9 +30,10 @@ use std::time::{Duration, Instant};
 type Callback = Arc<dyn Fn(&str) + Send + Sync>;
 type VolumeCallback =
     Arc<dyn Fn(&str, &'static str, Option<u8>) -> Result<String, String> + Send + Sync>;
-/// Asks the frontend to play a playlist, given the request ID and the playlist's
-/// name or URI. Returns the origin the reply has to come from.
-type PlaylistCallback = Arc<dyn Fn(&str, &str) -> Result<String, String> + Send + Sync>;
+/// Asks the frontend to play a playlist, given the request ID, the playlist's name
+/// or URI and how long the script waits. Returns the origin the reply has to come
+/// from.
+type PlaylistCallback = Arc<dyn Fn(&str, &str, Duration) -> Result<String, String> + Send + Sync>;
 /// Keeps the player page running, see [`WAKE_INTERVAL`].
 type WakeCallback = Arc<dyn Fn() + Send + Sync>;
 
@@ -46,10 +47,11 @@ const VOLUME_TIMEOUT: Timeout = Timeout {
     after: Duration::from_secs(5),
     error: "Selected player volume request timed out",
 };
-/// The server only answers once playback was started, which can include powering
-/// on the player.
+/// The server only answers once playback was started. When it has to power on the
+/// player first, that takes 40 seconds with its default settings. Scripts give up
+/// after two minutes themselves.
 const PLAYLIST_TIMEOUT: Timeout = Timeout {
-    after: Duration::from_secs(30),
+    after: Duration::from_secs(90),
     error: "Selected player did not confirm playing the playlist in time",
 };
 /// `WebKit` suspends the page of a hidden window a few seconds after its last
@@ -218,7 +220,7 @@ fn start_playlist(event: *const AEDesc, reply: *mut AEDesc, playlist: &str) -> O
         return ERR_PLAYER_UNAVAILABLE;
     };
     start_request(event, reply, PLAY_PLAYLIST, PLAYLIST_TIMEOUT, |id| {
-        callback(id, playlist)
+        callback(id, playlist, PLAYLIST_TIMEOUT.after)
     })
 }
 
