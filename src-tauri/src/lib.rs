@@ -1672,6 +1672,10 @@ async fn start_room_correction_capture(
     {
         return Err("Capture request came from an untrusted page".to_string());
     }
+    // Read after `stops_seen`, so hiding the window from here on counts as a stop
+    if !window.is_visible().map_err(|err| err.to_string())? {
+        return Err("App window is hidden".to_string());
+    }
     room_correction::start(session_id, device_id, channel, stops_seen).await
 }
 
