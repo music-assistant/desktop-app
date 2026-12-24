@@ -86,6 +86,12 @@ block2 = "0.6.2"
 coreaudio-sys = "0.2"
 objc2 = "0.6.4"
 objc2-app-kit = "0.3.2"
+objc2-av-foundation = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "block2",
+  "AVCaptureDevice",
+  "AVMediaFormat",
+] }
 objc2-core-foundation = "0.3.2"
 objc2-foundation = "0.3.2"
 objc2-media-player = "0.3.2"

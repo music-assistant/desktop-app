@@ -29,6 +29,7 @@ mod ma_api;
 mod mdns_discovery;
 mod media_controls;
 mod now_playing;
+mod room_correction;
 mod sendspin;
 mod settings;
 
@@ -1071,6 +1072,7 @@ async fn navigate_to_launcher(app: tauri::AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     applescript::cancel_pending();
 
+    room_correction::stop().await;
     // Stop Sendspin if running and clear any frontend-reported playback state.
     // This also releases Windows sleep prevention when logging out before the
     // remote frontend has had a chance to publish its stopped state.
@@ -1165,6 +1167,12 @@ fn is_player_origin(url: &tauri::Url) -> bool {
         && url.host_str().is_some()
         && !(url.host_str() == Some("tauri.localhost")
             || url.host_str() == Some("localhost") && url.port() == Some(1420))
+}
+
+fn is_selected_server(url: &tauri::Url, selected: Option<&str>) -> bool {
+    selected
+        .and_then(|selected| tauri::Url::parse(selected).ok())
+        .is_some_and(|selected| selected.origin() == url.origin())
 }
 
 #[cfg(target_os = "macos")]
@@ -1638,6 +1646,44 @@ fn set_int_setting(key: String, value: i32) -> Result<(), String> {
     settings::set_int_setting(&key, value)
 }
 
+// ============ Room Correction Commands ============
+
+#[tauri::command(async)]
+fn list_audio_inputs() -> Result<Vec<room_correction::AudioInput>, String> {
+    room_correction::list_inputs()
+}
+
+/// Stream one channel of an audio input to a room correction session, failing with `sample_rate_too_high` or `microphone_permission_denied` for the web to match.
+#[tauri::command]
+async fn start_room_correction_capture(
+    webview: tauri::Webview,
+    session_id: String,
+    device_id: String,
+    channel: u16,
+) -> Result<(), String> {
+    let stops_seen = room_correction::stops();
+    let window = current_app_window(webview.app_handle()).ok_or("App window unavailable")?;
+    let url = window.url().map_err(|err| err.to_string())?;
+    let caller_url = webview.url().map_err(|err| err.to_string())?;
+    let selected = settings::get_settings().last_server_url;
+    if webview.label() != window.label()
+        || caller_url != url
+        || !is_selected_server(&url, selected.as_deref())
+    {
+        return Err("Capture request came from an untrusted page".to_string());
+    }
+    // Read after `stops_seen`, so hiding the window from here on counts as a stop
+    if !window.is_visible().map_err(|err| err.to_string())? {
+        return Err("App window is hidden".to_string());
+    }
+    room_correction::start(session_id, device_id, channel, stops_seen).await
+}
+
+#[tauri::command]
+async fn stop_room_correction_capture(session_id: String) {
+    room_correction::stop_session(&session_id).await;
+}
+
 // ============ Sendspin Commands ============
 
 /// List available audio output devices
@@ -1754,6 +1800,11 @@ async fn configure_sendspin_for_session(
 
 /// Build a WebSocket URL for Sendspin from an HTTP(S) server base URL
 fn build_sendspin_ws_url(server_base_url: &str) -> String {
+    server_ws_url(server_base_url, "/sendspin")
+}
+
+/// Build a WebSocket URL for a route on the server from its HTTP(S) base URL
+fn server_ws_url(server_base_url: &str, path: &str) -> String {
     let trimmed_url = server_base_url.trim_end_matches('/');
     let lower_url = trimmed_url.to_ascii_lowercase();
 
@@ -1765,7 +1816,7 @@ fn build_sendspin_ws_url(server_base_url: &str) -> String {
         ("ws", trimmed_url)
     };
 
-    format!("{}://{}/sendspin", ws_scheme, url_without_scheme)
+    format!("{}://{}{}", ws_scheme, url_without_scheme, path)
 }
 
 /// Strip common local network suffixes from a hostname
@@ -1838,13 +1889,20 @@ fn apply_window_defaults<R: tauri::Runtime, M: tauri::Manager<R>>(
             true
         })
         .on_page_load(|window, payload| {
-            #[cfg(target_os = "macos")]
             match payload.event() {
-                tauri::webview::PageLoadEvent::Started => applescript::cancel_pending(),
-                tauri::webview::PageLoadEvent::Finished => restore_content_zoom(&window),
+                tauri::webview::PageLoadEvent::Started => {
+                    #[cfg(target_os = "macos")]
+                    applescript::cancel_pending();
+                    // A reloaded page no longer knows the capture it started
+                    tauri::async_runtime::spawn(room_correction::stop());
+                }
+                tauri::webview::PageLoadEvent::Finished => {
+                    #[cfg(target_os = "macos")]
+                    restore_content_zoom(&window);
+                }
             }
             #[cfg(not(target_os = "macos"))]
-            let _ = (window, payload);
+            let _ = window;
         })
         .title(i18n::tr("desktop.app.name"))
         .resizable(true)
@@ -1943,7 +2001,11 @@ pub fn run() {
             get_sendspin_status,
             sendspin_command,
             get_sendspin_player_id,
-            configure_sendspin
+            configure_sendspin,
+            // Room correction commands
+            list_audio_inputs,
+            start_room_correction_capture,
+            stop_room_correction_capture
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -1956,12 +2018,18 @@ pub fn run() {
                     }
                     let _ = window.hide();
                     api.prevent_close();
+                    // The microphone must not stay on without a window that shows it
+                    tauri::async_runtime::spawn(room_correction::stop());
                     #[cfg(target_os = "macos")]
                     sync_dock_visibility(window.app_handle());
                 }
             }
             if let tauri::WindowEvent::Destroyed = event {
                 downloads::window_destroyed(window.label());
+                // The app keeps running while another window, such as Settings, stays open
+                if matches!(window.label(), "main" | "launcher") {
+                    tauri::async_runtime::spawn(room_correction::stop());
+                }
             }
             #[cfg(target_os = "macos")]
             if let tauri::WindowEvent::Destroyed = event {
@@ -2177,6 +2245,7 @@ pub fn run() {
                                 stash_window_position(pos);
                             }
                             let _ = window.hide();
+                            tauri::async_runtime::spawn(room_correction::stop());
                             #[cfg(target_os = "macos")]
                             sync_dock_visibility(app);
                         }
@@ -2202,8 +2271,9 @@ pub fn run() {
                         }
                         ma_api::clear_current_session();
 
-                        // Stop Sendspin client
+                        // Stop the capture and the Sendspin client
                         tauri::async_runtime::spawn(async {
+                            room_correction::stop().await;
                             sendspin::stop().await;
                         });
 
@@ -2734,6 +2804,29 @@ mod tests {
                 player_volume_origin(&tauri::Url::parse(other).unwrap()).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn capture_is_limited_to_the_selected_server() {
+        let page = tauri::Url::parse("https://music.example:8095/ma/#/settings").unwrap();
+        assert!(is_selected_server(
+            &page,
+            Some("https://music.example:8095/ma/")
+        ));
+        assert!(!is_selected_server(&page, None));
+        assert!(!is_selected_server(&page, Some("not a URL")));
+        assert!(!is_selected_server(
+            &page,
+            Some("http://music.example:8095/ma/")
+        ));
+        assert!(!is_selected_server(
+            &page,
+            Some("https://music.example:9095/ma/")
+        ));
+        assert!(!is_selected_server(
+            &page,
+            Some("https://elsewhere.example:8095/ma/")
+        ));
     }
 
     #[test]
