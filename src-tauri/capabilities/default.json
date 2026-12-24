@@ -23,6 +23,7 @@
     "allow-get-now-playing",
     "allow-update-now-playing",
     "allow-complete-applescript-volume",
+    "allow-complete-applescript-playlist",
     "allow-start-desktop-services",
     "allow-start-discord-rpc",
     "allow-start-rpc",

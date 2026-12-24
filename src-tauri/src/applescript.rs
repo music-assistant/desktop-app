@@ -9,7 +9,8 @@
 //!
 //! Transport verbs reach the same player-command callback the OS media controls
 //! use. `player state` is answered from the cached now-playing state. Volume
-//! operations use the selected player's Music Assistant API commands and state.
+//! operations and `play playlist` are carried out by the connected frontend on
+//! the selected player, while the Apple Event stays suspended until it replies.
 //!
 //! Being a scripting *target* needs no sandbox entitlement — only the
 //! `NSAppleScriptEnabled` Info.plist key, which the sender's automation
@@ -22,20 +23,47 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::os::raw::c_long;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Routes a transport verb (`play`/`pause`/`toggle`/`next`/`previous`/`stop`)
 /// to the same handler the OS media controls call.
 type Callback = Arc<dyn Fn(&str) + Send + Sync>;
 type VolumeCallback =
     Arc<dyn Fn(&str, &'static str, Option<u8>) -> Result<String, String> + Send + Sync>;
+/// Asks the frontend to play a playlist, given the request ID and the playlist's
+/// name or URI. Returns the origin the reply has to come from.
+type PlaylistCallback = Arc<dyn Fn(&str, &str) -> Result<String, String> + Send + Sync>;
+/// Keeps the player page running, see [`WAKE_INTERVAL`].
+type WakeCallback = Arc<dyn Fn() + Send + Sync>;
 
 static CALLBACK: Mutex<Option<Callback>> = Mutex::new(None);
 static VOLUME_CALLBACK: Mutex<Option<VolumeCallback>> = Mutex::new(None);
+static PLAYLIST_CALLBACK: Mutex<Option<PlaylistCallback>> = Mutex::new(None);
+static WAKE_CALLBACK: Mutex<Option<WakeCallback>> = Mutex::new(None);
 static DISPATCH: Mutex<Option<MainThreadDispatch>> = Mutex::new(None);
-static PENDING: Mutex<Option<HashMap<String, PendingVolume>>> = Mutex::new(None);
-const VOLUME_TIMEOUT: Duration = Duration::from_secs(5);
+static PENDING: Mutex<Option<HashMap<String, PendingRequest>>> = Mutex::new(None);
+const VOLUME_TIMEOUT: Timeout = Timeout {
+    after: Duration::from_secs(5),
+    error: "Selected player volume request timed out",
+};
+/// The server only answers once playback was started, which can include powering
+/// on the player.
+const PLAYLIST_TIMEOUT: Timeout = Timeout {
+    after: Duration::from_secs(30),
+    error: "Selected player did not confirm playing the playlist in time",
+};
+/// `WebKit` suspends the page of a hidden window a few seconds after its last
+/// activity, and a suspended page never delivers its reply. Waking it this often
+/// while a request is pending keeps it running.
+const WAKE_INTERVAL: Duration = Duration::from_secs(2);
 const MAX_PENDING: usize = 32;
+
+/// How long the frontend may take to reply, and what to report when it does not.
+#[derive(Clone, Copy)]
+struct Timeout {
+    after: Duration,
+    error: &'static str,
+}
 
 #[allow(non_camel_case_types)]
 type OSErr = i16;
@@ -61,7 +89,7 @@ struct SuspendedDescriptors {
 // Both copies of the descriptor bytes are accessed only on the main run loop.
 unsafe impl Send for SuspendedDescriptors {}
 
-struct PendingVolume {
+struct PendingRequest {
     descriptors: SuspendedDescriptors,
     operation: &'static str,
     origin: String,
@@ -166,6 +194,11 @@ const TYPE_UTF8_TEXT: DescType = fourcc(*b"utf8");
 const PROPERTY_PLAYER_STATE: FourCharCode = fourcc(*b"pStt");
 const PROPERTY_SOUND_VOLUME: FourCharCode = fourcc(*b"pVol");
 
+/// The optional `playlist` parameter of `play` in `MusicAssistant.sdef`.
+const KEY_PLAYLIST: AEKeyword = fourcc(*b"MApn");
+const PLAY_PLAYLIST: &str = "play playlist";
+const MAX_PLAYLIST_BYTES: usize = 4096;
+
 fn start_volume(
     event: *const AEDesc,
     reply: *mut AEDesc,
@@ -175,6 +208,29 @@ fn start_volume(
     let Some(callback) = VOLUME_CALLBACK.lock().clone() else {
         return ERR_PLAYER_UNAVAILABLE;
     };
+    start_request(event, reply, operation, VOLUME_TIMEOUT, |id| {
+        callback(id, operation, value)
+    })
+}
+
+fn start_playlist(event: *const AEDesc, reply: *mut AEDesc, playlist: &str) -> OSErr {
+    let Some(callback) = PLAYLIST_CALLBACK.lock().clone() else {
+        return ERR_PLAYER_UNAVAILABLE;
+    };
+    start_request(event, reply, PLAY_PLAYLIST, PLAYLIST_TIMEOUT, |id| {
+        callback(id, playlist)
+    })
+}
+
+/// Suspend the event and hand the request to the frontend. `dispatch` gets the
+/// request ID and returns the origin the reply has to come from.
+fn start_request(
+    event: *const AEDesc,
+    reply: *mut AEDesc,
+    operation: &'static str,
+    timeout: Timeout,
+    dispatch: impl FnOnce(&str) -> Result<String, String>,
+) -> OSErr {
     let mut pending = PENDING.lock();
     let requests = pending.get_or_insert_with(HashMap::new);
     if requests.len() >= MAX_PENDING {
@@ -187,7 +243,7 @@ fn start_volume(
     }
     requests.insert(
         id.clone(),
-        PendingVolume {
+        PendingRequest {
             descriptors: SuspendedDescriptors {
                 event: unsafe { std::ptr::read_unaligned(event) },
                 reply: unsafe { std::ptr::read_unaligned(reply) },
@@ -196,29 +252,60 @@ fn start_volume(
             origin: String::new(),
         },
     );
-    let dispatched = callback(&id, operation, value);
+    let dispatched = dispatch(&id);
     if let Ok(origin) = &dispatched {
         requests.get_mut(&id).unwrap().origin.clone_from(origin);
     }
     drop(pending);
-    spawn_volume_completion(dispatched, move |error| {
-        schedule_completion(&id, None, Some(error), None);
-    });
+    let pending_id = id.clone();
+    spawn_completion(
+        dispatched,
+        timeout,
+        move || keep_waiting(&pending_id),
+        move |error| schedule_completion(&id, None, Some(error), None),
+    );
     0
 }
 
-fn spawn_volume_completion(
+/// Whether the request is still unanswered; wakes the page that has to answer it.
+fn keep_waiting(id: &str) -> bool {
+    let waiting = PENDING
+        .lock()
+        .as_ref()
+        .is_some_and(|requests| requests.contains_key(id));
+    if waiting {
+        let wake = WAKE_CALLBACK.lock().clone();
+        if let Some(wake) = wake {
+            wake();
+        }
+    }
+    waiting
+}
+
+fn spawn_completion(
     dispatched: Result<String, String>,
+    timeout: Timeout,
+    keep_waiting: impl Fn() -> bool + Send + 'static,
     dispatch: impl FnOnce(String) + Send + 'static,
 ) {
     std::thread::spawn(move || {
         let error = match dispatched {
             Ok(_) => {
-                std::thread::sleep(VOLUME_TIMEOUT);
-                "Selected player volume request timed out".to_string()
+                let deadline = Instant::now() + timeout.after;
+                loop {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    std::thread::sleep(remaining.min(WAKE_INTERVAL));
+                    if !keep_waiting() {
+                        return;
+                    }
+                }
+                timeout.error.to_string()
             }
             Err(error) => {
-                log::warn!("[AppleScript] Could not request volume from selected player: {error}");
+                log::warn!("[AppleScript] Could not reach the selected player: {error}");
                 error
             }
         };
@@ -241,7 +328,7 @@ fn schedule_completion(
     }
 }
 
-fn volume_reply_matches_origin(request: &PendingVolume, origin: Option<&str>) -> bool {
+fn reply_matches_origin(request: &PendingRequest, origin: Option<&str>) -> bool {
     origin.is_none_or(|origin| request.origin == origin)
 }
 
@@ -250,15 +337,18 @@ fn complete_on_main(id: &str, volume: Option<i32>, error: Option<String>, origin
     let Some(request) = pending.as_mut().and_then(|requests| requests.get(id)) else {
         return;
     };
-    if !volume_reply_matches_origin(request, origin) {
+    if !reply_matches_origin(request, origin) {
         return;
     }
     let request = pending.as_mut().unwrap().remove(id).unwrap();
     drop(pending);
     let mut descriptors = request.descriptors;
     let result = if let Some(error) = error {
-        log::warn!("[AppleScript] Volume request failed: {error}");
-        let code = if error == "Selected player volume request timed out" {
+        log::warn!(
+            "[AppleScript] {} request failed: {error}",
+            request.operation
+        );
+        let code = if [VOLUME_TIMEOUT.error, PLAYLIST_TIMEOUT.error].contains(&error.as_str()) {
             ERR_TIMEOUT
         } else {
             ERR_PLAYER_UNAVAILABLE
@@ -294,7 +384,7 @@ fn complete_on_main(id: &str, volume: Option<i32>, error: Option<String>, origin
         0
     };
     if result != 0 {
-        log::warn!("[AppleScript] Could not populate volume reply: {result}");
+        log::warn!("[AppleScript] Could not populate reply: {result}");
     }
     let resumed = unsafe {
         AEResumeTheCurrentEvent(
@@ -305,7 +395,7 @@ fn complete_on_main(id: &str, volume: Option<i32>, error: Option<String>, origin
         )
     };
     if resumed != 0 {
-        log::warn!("[AppleScript] Could not resume volume event: {resumed}");
+        log::warn!("[AppleScript] Could not resume event: {resumed}");
     }
 }
 
@@ -336,6 +426,10 @@ fn put_error(reply: &mut AEDesc, number: OSErr, text: &str) -> OSErr {
 
 pub fn complete(request_id: &str, volume: Option<i32>, error: Option<String>, origin: String) {
     schedule_completion(request_id, volume, error, Some(origin));
+}
+
+pub fn complete_playlist(request_id: &str, error: Option<String>, origin: String) {
+    schedule_completion(request_id, None, error, Some(origin));
 }
 
 pub fn cancel_pending() {
@@ -392,6 +486,37 @@ fn property_code(event: *const AEDesc) -> Result<FourCharCode, OSErr> {
     }
     Ok(property)
 }
+
+/// The text of the `playlist` parameter, `None` for a plain `play`.
+fn playlist_parameter(event: *const AEDesc) -> Result<Option<String>, OSErr> {
+    let mut buffer = [0u8; MAX_PLAYLIST_BYTES];
+    let mut actual_type: DescType = 0;
+    let mut actual_size: c_long = 0;
+    let status = unsafe {
+        AEGetParamPtr(
+            event,
+            KEY_PLAYLIST,
+            TYPE_UTF8_TEXT,
+            &raw mut actual_type,
+            buffer.as_mut_ptr().cast(),
+            buffer.len() as c_long,
+            &raw mut actual_size,
+        )
+    };
+    match status {
+        0 => {}
+        ERR_MISSING_VALUE => return Ok(None),
+        _ => return Err(ERR_WRONG_TYPE),
+    }
+    // The reported size is that of the whole text, also when it did not fit.
+    usize::try_from(actual_size)
+        .ok()
+        .and_then(|size| buffer.get(..size))
+        .and_then(|text| std::str::from_utf8(text).ok())
+        .map(|text| Some(text.to_string()))
+        .ok_or(ERR_INVALID_VALUE)
+}
+
 const STATE_PLAYING: FourCharCode = fourcc(*b"kPSP");
 const STATE_PAUSED: FourCharCode = fourcc(*b"kPSp");
 const STATE_STOPPED: FourCharCode = fourcc(*b"kPSS");
@@ -408,6 +533,13 @@ extern "C" fn handle_command(
         return start_volume(event, reply, "down", None);
     }
     if let Some(&(_, verb)) = COMMANDS.get(refcon as usize) {
+        if verb == "play" {
+            match playlist_parameter(event) {
+                Ok(Some(playlist)) => return start_playlist(event, reply, &playlist),
+                Ok(None) => {}
+                Err(error) => return error,
+            }
+        }
         if let Some(callback) = CALLBACK.lock().clone() {
             callback(verb);
             return 0;
@@ -493,9 +625,17 @@ extern "C" fn handle_set_data(
 /// registration is process-wide and lives for the whole app lifetime, so this
 /// runs once; the dispatch keeps it on the main run loop for parity with the
 /// media-controls backend.
-pub fn init(callback: Callback, volume_callback: VolumeCallback, dispatch: MainThreadDispatch) {
+pub fn init(
+    callback: Callback,
+    volume_callback: VolumeCallback,
+    playlist_callback: PlaylistCallback,
+    wake_callback: WakeCallback,
+    dispatch: MainThreadDispatch,
+) {
     *CALLBACK.lock() = Some(callback);
     *VOLUME_CALLBACK.lock() = Some(volume_callback);
+    *PLAYLIST_CALLBACK.lock() = Some(playlist_callback);
+    *WAKE_CALLBACK.lock() = Some(wake_callback);
     *DISPATCH.lock() = Some(dispatch.clone());
     dispatch(Box::new(|| unsafe {
         for (index, (event_id, _)) in COMMANDS.iter().enumerate() {
@@ -561,8 +701,8 @@ mod tests {
     }
 
     #[test]
-    fn pending_volume_reply_checks_stored_origin() {
-        let request = PendingVolume {
+    fn pending_reply_checks_stored_origin() {
+        let request = PendingRequest {
             descriptors: SuspendedDescriptors {
                 event: AEDesc {
                     descriptor_type: 0,
@@ -576,35 +716,135 @@ mod tests {
             operation: "get",
             origin: "https://player.example:8443".into(),
         };
-        assert!(volume_reply_matches_origin(
+        assert!(reply_matches_origin(
             &request,
             Some("https://player.example:8443")
         ));
-        assert!(!volume_reply_matches_origin(
+        assert!(!reply_matches_origin(
             &request,
             Some("https://player.example:9443")
         ));
-        assert!(!volume_reply_matches_origin(
+        assert!(!reply_matches_origin(
             &request,
             Some("http://player.example:8443")
         ));
-        assert!(!volume_reply_matches_origin(
+        assert!(!reply_matches_origin(
             &request,
             Some("https://elsewhere.example:8443")
         ));
-        assert!(volume_reply_matches_origin(&request, None));
+        assert!(reply_matches_origin(&request, None));
     }
 
     #[test]
-    fn immediate_volume_dispatch_error_is_handed_off_to_worker() {
+    fn immediate_dispatch_error_is_handed_off_to_worker() {
         let handler_thread = std::thread::current().id();
         let (sender, receiver) = std::sync::mpsc::channel();
-        spawn_volume_completion(Err("No player window".into()), move |error| {
-            sender.send((std::thread::current().id(), error)).unwrap();
-        });
+        spawn_completion(
+            Err("No player window".into()),
+            VOLUME_TIMEOUT,
+            || true,
+            move |error| {
+                sender.send((std::thread::current().id(), error)).unwrap();
+            },
+        );
         let (completion_thread, error) = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
         assert_ne!(completion_thread, handler_thread);
         assert_eq!(error, "No player window");
+    }
+
+    #[test]
+    fn unanswered_request_reports_its_own_timeout() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let timeout = Timeout {
+            after: Duration::from_millis(10),
+            error: PLAYLIST_TIMEOUT.error,
+        };
+        let origin = || Ok("https://player.example".to_string());
+        let answered = sender.clone();
+        spawn_completion(
+            origin(),
+            timeout,
+            || true,
+            move |error| {
+                sender.send(error).unwrap();
+            },
+        );
+        let error = receiver.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(error, PLAYLIST_TIMEOUT.error);
+
+        spawn_completion(
+            origin(),
+            timeout,
+            || false,
+            move |error| {
+                answered.send(error).unwrap();
+            },
+        );
+        // The worker drops its sender without reporting an error.
+        assert_eq!(
+            receiver.recv_timeout(Duration::from_secs(2)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        );
+    }
+
+    #[test]
+    fn playlist_parameter_code_matches_dictionary() {
+        let dictionary = include_str!("../MusicAssistant.sdef");
+        assert!(dictionary
+            .contains("<parameter name=\"playlist\" code=\"MApn\" type=\"text\" optional=\"yes\""));
+        assert_eq!(KEY_PLAYLIST, fourcc(*b"MApn"));
+    }
+
+    /// A bare record: `AEGetParamPtr` reads records and events alike.
+    fn play_event(playlist: Option<&str>) -> AEDesc {
+        #[link(name = "CoreServices", kind = "framework")]
+        extern "C" {
+            fn AECreateList(
+                factoring: *const c_void,
+                factored_size: c_long,
+                is_record: u8,
+                result: *mut AEDesc,
+            ) -> OSErr;
+        }
+        let mut event = AEDesc {
+            descriptor_type: 0,
+            data_handle: std::ptr::null_mut(),
+        };
+        let status = unsafe { AECreateList(std::ptr::null(), 0, 1, &raw mut event) };
+        assert_eq!(status, 0);
+        if let Some(playlist) = playlist {
+            let status = unsafe {
+                AEPutParamPtr(
+                    &raw mut event,
+                    KEY_PLAYLIST,
+                    TYPE_UTF8_TEXT,
+                    playlist.as_ptr().cast(),
+                    playlist.len() as c_long,
+                )
+            };
+            assert_eq!(status, 0);
+        }
+        event
+    }
+
+    #[test]
+    fn playlist_parameter_is_optional_and_bounded() {
+        let longest = "a".repeat(MAX_PLAYLIST_BYTES);
+        let too_long = "a".repeat(MAX_PLAYLIST_BYTES + 1);
+        for (given, expected) in [
+            (None, Ok(None)),
+            (
+                Some("Caff\u{e8} \u{1f305}"),
+                Ok(Some("Caff\u{e8} \u{1f305}")),
+            ),
+            (Some(longest.as_str()), Ok(Some(longest.as_str()))),
+            (Some(too_long.as_str()), Err(ERR_INVALID_VALUE)),
+        ] {
+            let mut event = play_event(given);
+            let playlist = playlist_parameter(&raw const event);
+            unsafe { AEDisposeDesc(&raw mut event) };
+            assert_eq!(playlist, expected.map(|text| text.map(String::from)));
+        }
     }
 
     #[test]
