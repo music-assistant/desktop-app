@@ -80,7 +80,7 @@ impl NowPlayingState {
             // rather than a bogus zero-length track so the UI can show
             // elapsed-only instead of a 0:00/0:00 progress bar.
             self.duration =
-                (p.track_duration > 0).then(|| p.track_duration as f64 / MILLIS_PER_SEC);
+                (p.track_duration > 0).then_some(p.track_duration as f64 / MILLIS_PER_SEC);
         }
     }
 
