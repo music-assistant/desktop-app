@@ -1205,7 +1205,13 @@ fn dispatch_playlist_request(
     playlist: &str,
     timeout: Duration,
 ) -> Result<String, String> {
-    eval_on_player_page(|origin| playlist_request_script(origin, request_id, playlist, timeout))
+    // A point in time instead of a duration, because a busy page runs the script late.
+    let deadline = std::time::SystemTime::now() + timeout;
+    let deadline_ms = deadline
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|err| err.to_string())?
+        .as_millis();
+    eval_on_player_page(|origin| playlist_request_script(origin, request_id, playlist, deadline_ms))
 }
 
 #[cfg(target_os = "macos")]
@@ -1213,13 +1219,12 @@ fn playlist_request_script(
     origin: &str,
     request_id: &str,
     playlist: &str,
-    timeout: Duration,
+    deadline_ms: u128,
 ) -> String {
     // The name comes from the script's author, and JSON is a JavaScript literal.
     let playlist = serde_json::Value::from(playlist);
-    let timeout_ms = timeout.as_millis();
     format!(
-        "if (window === window.top && location.origin === {origin:?}) {{ const handler = window.__COMPANION_PLAY_PLAYLIST__; if (typeof handler === 'function') {{ Promise.resolve().then(() => handler({request_id:?}, {playlist}, {timeout_ms})).catch(() => {{}}); }} else {{ window.__TAURI__?.core.invoke('complete_applescript_playlist', {{requestId:{request_id:?}, error:'The Music Assistant server is too old to play playlists from AppleScript, or its page is still loading'}}); }} }}",
+        "if (window === window.top && location.origin === {origin:?}) {{ const handler = window.__COMPANION_PLAY_PLAYLIST__; if (typeof handler === 'function') {{ Promise.resolve().then(() => handler({request_id:?}, {playlist}, {deadline_ms})).catch(() => {{}}); }} else {{ window.__TAURI__?.core.invoke('complete_applescript_playlist', {{requestId:{request_id:?}, error:'The Music Assistant server is too old to play playlists from AppleScript, or its page is still loading'}}); }} }}",
     )
 }
 
@@ -2820,10 +2825,10 @@ mod tests {
             "https://player.example",
             "request-1",
             name,
-            Duration::from_secs(90),
+            1_700_000_000_000,
         );
         let literal = serde_json::to_string(name).unwrap();
-        assert!(script.contains(&format!("handler(\"request-1\", {literal}, 90000)")));
+        assert!(script.contains(&format!("handler(\"request-1\", {literal}, 1700000000000)")));
         assert!(!script.contains('\n'));
     }
 
