@@ -1224,7 +1224,7 @@ fn playlist_request_script(
     // The name comes from the script's author, and JSON is a JavaScript literal.
     let playlist = serde_json::Value::from(playlist);
     format!(
-        "if (window === window.top && location.origin === {origin:?}) {{ const handler = window.__COMPANION_PLAY_PLAYLIST__; if (typeof handler === 'function') {{ Promise.resolve().then(() => handler({request_id:?}, {playlist}, {deadline_ms})).catch(() => {{}}); }} else {{ window.__TAURI__?.core.invoke('complete_applescript_playlist', {{requestId:{request_id:?}, error:'The Music Assistant server is too old to play playlists from AppleScript, or its page is still loading'}}); }} }}",
+        "if (window === window.top && location.origin === {origin:?}) {{ const handler = window.__COMPANION_PLAY_PLAYLIST__; if (typeof handler === 'function') {{ Promise.resolve().then(() => handler({request_id:?}, {playlist}, {deadline_ms})).catch((error) => window.__TAURI__?.core.invoke('complete_applescript_playlist', {{requestId:{request_id:?}, error:String(error)}})); }} else {{ window.__TAURI__?.core.invoke('complete_applescript_playlist', {{requestId:{request_id:?}, error:'The Music Assistant server is too old to play playlists from AppleScript, or its page is still loading'}}); }} }}",
     )
 }
 
