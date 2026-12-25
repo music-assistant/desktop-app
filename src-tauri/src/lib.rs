@@ -1142,20 +1142,38 @@ fn complete_applescript_volume(
     volume: Option<i32>,
     error: Option<String>,
 ) -> Result<(), String> {
-    let app = webview.app_handle();
-    let window = current_app_window(app).ok_or("Player window unavailable")?;
-    let url = window.url().map_err(|err| err.to_string())?;
-    let caller_url = webview.url().map_err(|err| err.to_string())?;
-    if webview.label() != window.label() || caller_url != url || !is_player_origin(&url) {
-        return Err("Volume reply came from an untrusted player page".to_string());
-    }
-    let origin = player_volume_origin(&url).ok_or("Connected player page unavailable")?;
+    let origin = applescript_reply_origin(&webview)?;
     applescript::complete(&request_id, volume, error, origin);
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
-fn player_volume_origin(url: &tauri::Url) -> Option<String> {
+#[tauri::command]
+fn complete_applescript_playlist(
+    webview: tauri::Webview,
+    request_id: String,
+    error: Option<String>,
+) -> Result<(), String> {
+    let origin = applescript_reply_origin(&webview)?;
+    applescript::complete_playlist(&request_id, error, origin);
+    Ok(())
+}
+
+/// The origin of the player page that replies to an `AppleScript` request.
+#[cfg(target_os = "macos")]
+fn applescript_reply_origin(webview: &tauri::Webview) -> Result<String, String> {
+    let app = webview.app_handle();
+    let window = current_app_window(app).ok_or("Player window unavailable")?;
+    let url = window.url().map_err(|err| err.to_string())?;
+    let caller_url = webview.url().map_err(|err| err.to_string())?;
+    if webview.label() != window.label() || caller_url != url || !is_player_origin(&url) {
+        return Err("AppleScript reply came from an untrusted player page".to_string());
+    }
+    Ok(player_page_origin(&url).ok_or("Connected player page unavailable")?)
+}
+
+#[cfg(target_os = "macos")]
+fn player_page_origin(url: &tauri::Url) -> Option<String> {
     is_player_origin(url).then(|| url.origin().ascii_serialization())
 }
 
@@ -1173,19 +1191,66 @@ fn dispatch_volume_request(
     operation: &str,
     volume: Option<u8>,
 ) -> Result<String, String> {
-    let app = APP_HANDLE
-        .lock()
-        .unwrap()
-        .clone()
-        .ok_or("App unavailable")?;
+    eval_on_player_page(|origin| {
+        format!(
+            "if (window === window.top && location.origin === {origin:?}) {{ const handler = window.__COMPANION_VOLUME_COMMAND__; if (typeof handler === 'function') {{ Promise.resolve().then(() => handler({request_id:?}, {operation:?}, {})).catch(() => {{}}); }} else {{ window.__TAURI__?.core.invoke('complete_applescript_volume', {{requestId:{request_id:?}, error:'Connected frontend does not support AppleScript volume'}}); }} }}",
+            volume.map_or_else(|| "undefined".to_string(), |value| value.to_string()),
+        )
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn dispatch_playlist_request(
+    request_id: &str,
+    playlist: &str,
+    timeout: Duration,
+) -> Result<String, String> {
+    // A point in time instead of a duration, because a busy page runs the script late.
+    let deadline = std::time::SystemTime::now() + timeout;
+    let deadline_ms = deadline
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|err| err.to_string())?
+        .as_millis();
+    eval_on_player_page(|origin| playlist_request_script(origin, request_id, playlist, deadline_ms))
+}
+
+#[cfg(target_os = "macos")]
+fn playlist_request_script(
+    origin: &str,
+    request_id: &str,
+    playlist: &str,
+    deadline_ms: u128,
+) -> String {
+    // The name comes from the script's author, and JSON is a JavaScript literal.
+    let playlist = serde_json::Value::from(playlist);
+    format!(
+        "if (window === window.top && location.origin === {origin:?}) {{ const handler = window.__COMPANION_PLAY_PLAYLIST__; if (typeof handler === 'function') {{ Promise.resolve().then(() => handler({request_id:?}, {playlist}, {deadline_ms})).catch((error) => window.__TAURI__?.core.invoke('complete_applescript_playlist', {{requestId:{request_id:?}, error:String(error)}})); }} else {{ window.__TAURI__?.core.invoke('complete_applescript_playlist', {{requestId:{request_id:?}, error:'The Music Assistant server is too old to play playlists from AppleScript, or its page is still loading'}}); }} }}",
+    )
+}
+
+/// Running any script makes `WebKit` resume the page of a hidden window.
+#[cfg(target_os = "macos")]
+fn wake_player_page() {
+    let app = APP_HANDLE.lock().unwrap().clone();
+    if let Some(window) = app.as_ref().and_then(current_app_window) {
+        let _ = window.eval("void 0");
+    }
+}
+
+#[cfg(target_os = "macos")]
+const NOT_CONNECTED: &str = "Not connected to a Music Assistant server";
+
+/// Run a script on the connected player page and return the page's origin, which
+/// `script` receives to check that the page did not change in the meantime.
+#[cfg(target_os = "macos")]
+fn eval_on_player_page(script: impl FnOnce(&str) -> String) -> Result<String, String> {
+    let app = APP_HANDLE.lock().unwrap().clone().ok_or(NOT_CONNECTED)?;
     let window = current_app_window(&app).ok_or("Player window unavailable")?;
     let url = window.url().map_err(|err| err.to_string())?;
-    let origin = player_volume_origin(&url).ok_or("Connected player page unavailable")?;
-    let js = format!(
-        "if (window === window.top && location.origin === {origin:?}) {{ const handler = window.__COMPANION_VOLUME_COMMAND__; if (typeof handler === 'function') {{ Promise.resolve().then(() => handler({request_id:?}, {operation:?}, {})).catch(() => {{}}); }} else {{ window.__TAURI__?.core.invoke('complete_applescript_volume', {{requestId:{request_id:?}, error:'Connected frontend does not support AppleScript volume'}}); }} }}",
-        volume.map_or_else(|| "undefined".to_string(), |value| value.to_string()),
-    );
-    window.eval(js).map_err(|err| err.to_string())?;
+    let origin = player_page_origin(&url).ok_or(NOT_CONNECTED)?;
+    window
+        .eval(script(&origin))
+        .map_err(|err| err.to_string())?;
     Ok(origin)
 }
 
@@ -1230,6 +1295,25 @@ fn dispatch_player_command(command: &str) {
     }
 }
 
+/// Let `AppleScript` drive the same player commands as the OS media controls (e.g.
+/// `tell application "Music Assistant" to pause`). Runs at startup, so that scripts
+/// get an error instead of silence while no server is connected.
+#[cfg(target_os = "macos")]
+fn init_applescript(app: tauri::AppHandle) {
+    applescript::init(
+        Arc::new(|command| {
+            log::info!("[AppleScript] command: {command}");
+            dispatch_player_command(command);
+        }),
+        Arc::new(dispatch_volume_request),
+        Arc::new(dispatch_playlist_request),
+        Arc::new(wake_player_page),
+        Arc::new(move |f| {
+            let _ = app.run_on_main_thread(f);
+        }),
+    );
+}
+
 /// Start all background services (tray tooltip updates, Discord RPC, media controls)
 fn start_services(app_handle: tauri::AppHandle) {
     // Store app handle for media controls callback
@@ -1271,18 +1355,6 @@ fn start_services(app_handle: tauri::AppHandle) {
                 }
             })
         };
-
-        // On macOS, let AppleScript drive the same player commands as the OS
-        // media controls (e.g. `tell application "Music Assistant" to pause`).
-        #[cfg(target_os = "macos")]
-        applescript::init(
-            Arc::new(|command| {
-                log::info!("[AppleScript] command: {command}");
-                dispatch_player_command(command);
-            }),
-            Arc::new(dispatch_volume_request),
-            dispatch.clone(),
-        );
 
         // Initialize media controls with callback for control events
         media_controls::init(
@@ -1927,6 +1999,8 @@ pub fn run() {
             update_now_playing,
             #[cfg(target_os = "macos")]
             complete_applescript_volume,
+            #[cfg(target_os = "macos")]
+            complete_applescript_playlist,
             start_desktop_services,
             start_discord_rpc,
             start_rpc,
@@ -2000,6 +2074,8 @@ pub fn run() {
                 log::error!("[Settings] {error} Restart the app after repairing or removing the settings file before saving settings.");
             }
             i18n::init(app.handle());
+            #[cfg(target_os = "macos")]
+            init_applescript(app.handle().clone());
 
             // Replace Tauri's default (hardcoded-English) menu bar with one
             // built from translated labels
@@ -2695,7 +2771,7 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn connected_windows_can_complete_applescript_volume() {
+    fn connected_windows_can_complete_applescript_requests() {
         for (label, capability) in [
             ("main", include_str!("../capabilities/default.json")),
             ("launcher", include_str!("../capabilities/launcher.json")),
@@ -2705,10 +2781,15 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .contains(&serde_json::json!(label)));
-            assert!(capability["permissions"]
-                .as_array()
-                .unwrap()
-                .contains(&serde_json::json!("allow-complete-applescript-volume")));
+            for permission in [
+                "allow-complete-applescript-volume",
+                "allow-complete-applescript-playlist",
+            ] {
+                assert!(capability["permissions"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&serde_json::json!(permission)));
+            }
             assert_eq!(
                 capability["remote"]["urls"],
                 serde_json::json!(["http://*:*", "https://*:*"])
@@ -2718,12 +2799,12 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn volume_reply_binding_uses_origin_not_route() {
+    fn reply_binding_uses_origin_not_route() {
         let original = tauri::Url::parse("https://player.example:8443/music?track=1#play").unwrap();
         let route =
             tauri::Url::parse("https://player.example:8443/settings?track=2#queue").unwrap();
-        let binding = player_volume_origin(&original).unwrap();
-        assert_eq!(binding, player_volume_origin(&route).unwrap());
+        let binding = player_page_origin(&original).unwrap();
+        assert_eq!(binding, player_page_origin(&route).unwrap());
         for other in [
             "https://player.example:9443/music",
             "http://player.example:8443/music",
@@ -2731,9 +2812,24 @@ mod tests {
         ] {
             assert_ne!(
                 binding,
-                player_volume_origin(&tauri::Url::parse(other).unwrap()).unwrap()
+                player_page_origin(&tauri::Url::parse(other).unwrap()).unwrap()
             );
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn playlist_name_cannot_leave_its_script_literal() {
+        let name = "Rock \"n\" 'roll' \\ \n\u{301}";
+        let script = playlist_request_script(
+            "https://player.example",
+            "request-1",
+            name,
+            1_700_000_000_000,
+        );
+        let literal = serde_json::to_string(name).unwrap();
+        assert!(script.contains(&format!("handler(\"request-1\", {literal}, 1700000000000)")));
+        assert!(!script.contains('\n'));
     }
 
     #[test]

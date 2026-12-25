@@ -16,7 +16,11 @@
                       description="The selected player's volume, from 0 to 100."/>
         </class>
 
-        <command name="play" code="MAscMApl" description="Start or resume playback."/>
+        <command name="play" code="MAscMApl"
+                 description="Start or resume playback, or play a playlist on the selected player.">
+            <parameter name="playlist" code="MApn" type="text" optional="yes"
+                       description="The exact name of a library playlist, ignoring case, or a playlist URI."/>
+        </command>
         <command name="pause" code="MAscMApa" description="Pause playback."/>
         <command name="playpause" code="MAscMApp"
                  description="Toggle between playing and paused."/>
