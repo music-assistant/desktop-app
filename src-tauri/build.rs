@@ -40,6 +40,10 @@ fn main() {
             "sendspin_command",
             "get_sendspin_player_id",
             "configure_sendspin",
+            "start_sign_in_listener",
+            "open_sign_in_page",
+            "wait_for_sign_in_return",
+            "stop_sign_in_listener",
         ]),
     ))
     .expect("failed to run tauri-build");
