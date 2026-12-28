@@ -105,6 +105,8 @@
       "last_connected": "Last Connected",
       "saved_servers": "Saved Servers",
       "no_saved_servers": "No saved servers yet",
+      "open_companion_settings": "Companion Settings",
+      "open_companion_settings_error": "Could not open Companion Settings. Try again.",
       "load_saved_servers_error": "Could not load saved servers. Select Refresh to try again.",
       "remove_saved_server": "Remove",
       "remove_saved_server_at": "Remove {0} at {1} from saved servers",

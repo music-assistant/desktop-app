@@ -9,8 +9,12 @@
 
 import { readFileSync } from "fs";
 import { strict as assert } from "assert";
+import vm from "node:vm";
 
 const html = readFileSync(new URL("./index.html", import.meta.url), "utf8");
+const english = JSON.parse(
+  readFileSync(new URL("./translations/en.json", import.meta.url), "utf8")
+);
 
 // Only manual input validation belongs inside the Manual Connection section.
 const manualSection = html.slice(
@@ -23,6 +27,69 @@ assert.match(html, /id="connectionFeedback"[^>]*role="status"/);
 assert.match(html, /id="connectionTarget"/);
 assert.match(html, /id="dismissConnection"/);
 assert.match(html, /onclick="refreshServerLists\(\)"/);
+
+// Companion settings stay available on the local launcher without a server connection.
+assert.match(
+  html,
+  /id="openCompanionSettings"[^>]*data-i18n="desktop\.launcher\.open_companion_settings"/
+);
+assert.match(html, /id="companionSettingsError"[^>]*role="alert"/);
+assert.equal(english.desktop.launcher.open_companion_settings, "Companion Settings");
+assert.ok(english.desktop.launcher.open_companion_settings_error);
+
+const settingsSource = html.slice(
+  html.indexOf("      async function openCompanionSettings()"),
+  html.indexOf("      // Settings are used only to decide whether to connect automatically")
+);
+const button = {
+  disabled: false,
+  addEventListener(event, handler) {
+    this[event] = handler;
+  },
+};
+const error = { textContent: "", style: { display: "none" } };
+const calls = [];
+let reply;
+const settingsContext = {
+  document: {
+    getElementById(id) {
+      return id === "openCompanionSettings" ? button : error;
+    },
+  },
+  invoke(command, args) {
+    calls.push({ command, args });
+    return new Promise((resolve, reject) => {
+      reply = { resolve, reject };
+    });
+  },
+  t(key) {
+    return english.desktop.launcher[key.split(".").at(-1)];
+  },
+  redactDiagnostic(message) {
+    return message;
+  },
+  console: { error() {} },
+};
+vm.createContext(settingsContext);
+vm.runInContext(settingsSource, settingsContext);
+assert.equal(typeof button.click, "function");
+const firstClick = button.click();
+assert.equal(button.disabled, true);
+assert.deepEqual(calls, [{ command: "open_companion_settings", args: undefined }]);
+reply.reject(new Error("Settings unavailable"));
+await firstClick;
+assert.equal(button.disabled, false);
+assert.equal(error.textContent, english.desktop.launcher.open_companion_settings_error);
+assert.equal(error.style.display, "block");
+const retry = button.click();
+assert.equal(button.disabled, true);
+assert.equal(error.textContent, "");
+assert.equal(error.style.display, "none");
+reply.resolve();
+await retry;
+assert.equal(button.disabled, false);
+assert.equal(error.style.display, "none");
+assert.equal(calls.length, 2);
 
 // Recovery actions must remain reachable when the launcher is taller than its window.
 const launcherStyle = html.match(/#launcher\s*\{([^}]+)\}/)?.[1];
@@ -137,7 +204,14 @@ for (const command of invokedCommands(settingsHtml)) {
     `Missing settings permission: ${command}`
   );
 }
+const companionSettings = JSON.parse(
+  readFileSync(new URL("../capabilities/companion-settings.json", import.meta.url), "utf8")
+);
+assert.deepEqual(companionSettings.windows, ["main", "launcher"]);
+assert.deepEqual(companionSettings.permissions, ["allow-open-companion-settings"]);
+assert.deepEqual(companionSettings.remote.urls, launcherCapability.remote.urls);
 const localLauncherCommands = new Set([
+  ...allowedCommands(companionSettings),
   ...allowedCommands(launcherCapability),
   ...allowedCommands(defaultCapability),
   ...allowedCommands(initialCapability),

@@ -270,6 +270,10 @@
         background: var(--server-hover);
       }
 
+      .companion-settings {
+        margin-top: 24px;
+      }
+
       .cancel-btn {
         margin-top: 16px;
         background: transparent;
@@ -469,6 +473,18 @@
             <p class="error" id="manualError" role="alert" style="display: none"></p>
           </section>
 
+          <div class="companion-settings">
+            <button
+              type="button"
+              id="openCompanionSettings"
+              class="cancel-btn"
+              data-i18n="desktop.launcher.open_companion_settings"
+            >
+              Companion Settings
+            </button>
+            <p class="error" id="companionSettingsError" role="alert" style="display: none"></p>
+          </div>
+
           <section id="connectionFeedback" role="status" aria-live="polite" style="display: none">
             <p id="connectionTarget"></p>
             <p class="error" id="errorMsg"></p>
@@ -536,6 +552,27 @@
         initI18n(await invoke("get_i18n_bundle"));
         applyTranslations();
       }
+
+      async function openCompanionSettings() {
+        const button = document.getElementById("openCompanionSettings");
+        const error = document.getElementById("companionSettingsError");
+        button.disabled = true;
+        error.textContent = "";
+        error.style.display = "none";
+        try {
+          await invoke("open_companion_settings");
+        } catch (e) {
+          error.textContent = t("desktop.launcher.open_companion_settings_error");
+          error.style.display = "block";
+          console.error("Could not open Companion settings:", redactDiagnostic(e));
+        } finally {
+          button.disabled = false;
+        }
+      }
+
+      document
+        .getElementById("openCompanionSettings")
+        .addEventListener("click", openCompanionSettings);
 
       // Settings are used only to decide whether to connect automatically at startup.
       async function loadLastServer() {
