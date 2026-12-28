@@ -1,0 +1,9 @@
+{
+  "identifier": "companion-settings",
+  "description": "Open the local settings window from the launcher or Music Assistant frontend",
+  "windows": ["main", "launcher"],
+  "permissions": ["allow-open-companion-settings"],
+  "remote": {
+    "urls": ["http://*:*", "https://*:*"]
+  }
+}

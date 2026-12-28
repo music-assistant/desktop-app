@@ -687,13 +687,24 @@ fn get_i18n_bundle() -> i18n::I18nBundle {
     i18n::bundle()
 }
 
-/// Called by the frontend to signal companion integration is ready.
-///
-/// Kept as a no-op for backward compatibility: the warning popup it gated has
-/// been removed, but deployed server frontends still invoke this command, so
-/// removing it entirely would log a harmless-but-noisy error on every connect.
 #[tauri::command]
-fn companion_ready() {}
+fn companion_ready() -> serde_json::Value {
+    serde_json::json!({ "hasSettingsScreen": true })
+}
+
+#[tauri::command]
+async fn open_companion_settings(app: tauri::AppHandle) -> Result<(), String> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let _ = sender.send(show_companion_settings(&handle));
+    })
+    .map_err(|error| error.to_string())?;
+    receiver
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
 
 /// Find the app window, whose label alternates when returning to the launcher.
 fn current_app_window(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
@@ -1804,16 +1815,23 @@ fn open_about_window(app: &tauri::AppHandle) {
 
 /// Open or focus the companion app's settings window.
 fn open_settings_window(app: &tauri::AppHandle) {
+    if let Err(error) = show_companion_settings(app) {
+        log::error!("[Settings] Could not open settings: {error}");
+    }
+}
+
+fn show_companion_settings(app: &tauri::AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     show_dock_before_window(app);
     if let Some(window) = app.get_webview_window("settings") {
         // The window may have been hidden (close-to-tray) while settings
         // changed elsewhere (e.g. the tray menu); re-read them before showing
         refresh_settings_window(app);
-        let _ = window.show();
-        let _ = window.set_focus();
+        window.unminimize()?;
+        window.show()?;
+        window.set_focus()?;
     } else {
-        let _ = tauri::WebviewWindowBuilder::new(
+        tauri::WebviewWindowBuilder::new(
             app,
             "settings",
             tauri::WebviewUrl::App("settings.html".into()),
@@ -1821,8 +1839,9 @@ fn open_settings_window(app: &tauri::AppHandle) {
         .title(i18n::tr("desktop.app.settings_title"))
         .inner_size(600.0, 700.0)
         .resizable(true)
-        .build();
+        .build()?;
     }
+    Ok(())
 }
 
 /// Apply the shared configuration every MA-frontend content window must carry.
@@ -1852,6 +1871,10 @@ fn apply_window_defaults<R: tauri::Runtime, M: tauri::Manager<R>>(
         .initialization_script(include_str!("../resources/clipboard-polyfill.js"))
         .initialization_script(include_str!("../resources/mouse-navigation.js"))
         .initialization_script(initial_navigation::DOCUMENT_READY_SCRIPT);
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.initialization_script(include_str!("../resources/settings-shortcut.js"));
+    }
     builder
 }
 
@@ -1922,6 +1945,7 @@ pub fn run() {
             initial_navigation::get_saved_servers,
             initial_navigation::remove_saved_server,
             companion_ready,
+            open_companion_settings,
             navigate_to_launcher,
             get_now_playing,
             update_now_playing,

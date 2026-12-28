@@ -20,6 +20,7 @@ fn main() {
             "get_saved_servers",
             "remove_saved_server",
             "companion_ready",
+            "open_companion_settings",
             "navigate_to_launcher",
             "get_now_playing",
             "update_now_playing",
