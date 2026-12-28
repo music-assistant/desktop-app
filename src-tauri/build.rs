@@ -24,6 +24,7 @@ fn main() {
             "get_now_playing",
             "update_now_playing",
             "complete_applescript_volume",
+            "complete_applescript_playlist",
             "start_desktop_services",
             "start_discord_rpc",
             "start_rpc",
