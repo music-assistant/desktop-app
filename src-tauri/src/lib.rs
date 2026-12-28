@@ -31,6 +31,7 @@ mod media_controls;
 mod now_playing;
 mod sendspin;
 mod settings;
+mod sign_in_listener;
 
 use mdns_discovery::DiscoveredServer;
 use now_playing::NowPlaying;
@@ -1097,18 +1098,23 @@ fn window_hwnd(window: &tauri::WebviewWindow) -> Option<*mut std::ffi::c_void> {
 
 /// Show and focus the main application window (used by the Linux MPRIS
 /// `Raise` method, invoked when the user clicks the desktop's media widget).
-/// Window operations are marshalled to the main thread: on Linux, GTK window
-/// calls are not safe from arbitrary threads (here: the zbus service thread).
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn raise_main_window() {
     if let Some(app) = APP_HANDLE.lock().unwrap().clone() {
-        let handle = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if let Err(error) = show_app_window(&handle) {
-                log::error!("[Window] Could not show application window: {error}");
-            }
-        });
+        raise_app_window(&app);
     }
+}
+
+/// Show and focus the main application window from any thread.
+/// Window operations are marshalled to the main thread: on Linux, GTK window
+/// calls are not safe from arbitrary threads (such as the zbus service thread).
+pub(crate) fn raise_app_window(app: &tauri::AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Err(error) = show_app_window(&handle) {
+            log::error!("[Window] Could not show application window: {error}");
+        }
+    });
 }
 
 /// Get current now-playing information
@@ -2017,7 +2023,12 @@ pub fn run() {
             get_sendspin_status,
             sendspin_command,
             get_sendspin_player_id,
-            configure_sendspin
+            configure_sendspin,
+            // Sign-in through the system browser
+            sign_in_listener::start_sign_in_listener,
+            sign_in_listener::open_sign_in_page,
+            sign_in_listener::wait_for_sign_in_return,
+            sign_in_listener::stop_sign_in_listener
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

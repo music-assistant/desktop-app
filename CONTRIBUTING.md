@@ -35,7 +35,8 @@ desktop-app
     │   ├── now_playing.rs - Now-playing state management
     │   ├── discord_rpc.rs - Discord Rich Presence integration
     │   ├── mdns_discovery.rs - Server discovery via mDNS
-    │   └── settings.rs - Settings management
+    │   ├── settings.rs - Settings management
+    │   └── sign_in_listener.rs - Sign-in through the system browser
     ├── target - Build output folder
     └── tauri.conf.json - Tauri configuration
 ```
@@ -49,6 +50,7 @@ The desktop app provides these native features on top of the web frontend:
 - **Discord Rich Presence**: Shows currently playing track on Discord
 - **Server Discovery**: Automatic discovery of Music Assistant servers via mDNS
 - **System Tray**: Background operation with tray icon and playback controls
+- **Browser Sign-In**: Signs in with an identity provider in the system browser and receives the answer on the loopback interface
 
 ### How It Works
 
@@ -57,6 +59,19 @@ The desktop app provides these native features on top of the web frontend:
 3. The app opens a WebView pointing to the Music Assistant frontend served by the user's server
 4. Native Sendspin client connects to the server for audio playback
 5. Now-playing information is shared with media controls and Discord
+
+### Signing In Through the System Browser
+
+On a direct connection to a server, a sign-in with an identity provider or Home Assistant opens in the system browser, where the user's sessions and passkeys are ([RFC 8252](https://datatracker.ietf.org/doc/html/rfc8252)). Over Remote Access it stays in the app window. The web app drives it with four commands (`sign_in_listener.rs`):
+
+| Command                   | Argument    | Result                                                                                                |
+| ------------------------- | ----------- | ----------------------------------------------------------------------------------------------------- |
+| `start_sign_in_listener`  |             | The return URL, `http://127.0.0.1:<port>/auth/callback`                                               |
+| `open_sign_in_page`       | `url`       | Opens an `http` or `https` address in the system browser                                              |
+| `wait_for_sign_in_return` | `returnUrl` | `state` with a `code`, or with an `error` and `error_description`; `null` once the listener is closed |
+| `stop_sign_in_listener`   | `returnUrl` | Closes the listener                                                                                   |
+
+One listener is open at a time. It closes after the browser returned, after 10 minutes, when it is stopped and when another one starts. The web app holds the PKCE verifier and exchanges the code itself.
 
 ## Prerequisites
 
