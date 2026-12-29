@@ -795,7 +795,94 @@ pub fn set_int_setting(key: &str, value: i32) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
+const MSIX_STARTUP_TASK_ID: &str = "MusicAssistantStartup";
+
+#[cfg(target_os = "windows")]
+pub(crate) fn msix_autostart_enabled() -> Option<bool> {
+    use windows::core::HSTRING;
+    use windows::ApplicationModel::{StartupTask, StartupTaskState};
+
+    let task = StartupTask::GetAsync(&HSTRING::from(MSIX_STARTUP_TASK_ID))
+        .and_then(|op| op.get())
+        .map_err(|error| {
+            log::warn!("[Settings] Failed to query MSIX startup task state: {error}");
+            error
+        })
+        .ok()?;
+    let state = task
+        .State()
+        .map_err(|error| {
+            log::warn!("[Settings] Failed to read MSIX startup task state: {error}");
+            error
+        })
+        .ok()?;
+
+    Some(matches!(
+        state,
+        StartupTaskState::Enabled | StartupTaskState::EnabledByPolicy
+    ))
+}
+
+#[cfg(target_os = "windows")]
+fn set_msix_autostart(enabled: bool) -> Result<(), String> {
+    use windows::core::HSTRING;
+    use windows::ApplicationModel::{StartupTask, StartupTaskState};
+
+    let task = StartupTask::GetAsync(&HSTRING::from(MSIX_STARTUP_TASK_ID))
+        .and_then(|op| op.get())
+        .map_err(|error| format!("Failed to locate MSIX startup task: {error}"))?;
+    let state = task
+        .State()
+        .map_err(|error| format!("Failed to read MSIX startup task state: {error}"))?;
+
+    if enabled {
+        match state {
+            StartupTaskState::Enabled | StartupTaskState::EnabledByPolicy => Ok(()),
+            StartupTaskState::DisabledByUser => Err(
+                "Launch at login is disabled in Windows Settings. Enable Music Assistant in Windows Settings > Apps > Startup."
+                    .to_string(),
+            ),
+            StartupTaskState::DisabledByPolicy => {
+                Err("Launch at login is disabled by system policy.".to_string())
+            }
+            _ => {
+                let updated = task
+                    .RequestEnableAsync()
+                    .and_then(|op| op.get())
+                    .map_err(|error| format!("Failed to enable MSIX startup task: {error}"))?;
+                match updated {
+                    StartupTaskState::Enabled | StartupTaskState::EnabledByPolicy => Ok(()),
+                    StartupTaskState::DisabledByUser => Err(
+                        "Launch at login was declined or disabled in Windows Settings."
+                            .to_string(),
+                    ),
+                    StartupTaskState::DisabledByPolicy => {
+                        Err("Launch at login is disabled by system policy.".to_string())
+                    }
+                    _ => Err("Windows did not enable the startup task.".to_string()),
+                }
+            }
+        }
+    } else {
+        if state == StartupTaskState::EnabledByPolicy {
+            return Err("Launch at login is enforced by system policy.".to_string());
+        }
+        task.Disable()
+            .map_err(|error| format!("Failed to disable MSIX startup task: {error}"))?;
+        Ok(())
+    }
+}
+
 fn set_autostart(enabled: bool, app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    if crate::is_msix_distribution() {
+        return set_msix_autostart(enabled).map_err(|error| {
+            log::warn!("[Settings] {error}");
+            error
+        });
+    }
+
     #[cfg(target_os = "linux")]
     if std::env::var_os("FLATPAK_ID").is_some() {
         return set_flatpak_autostart(enabled).map_err(|error| {
