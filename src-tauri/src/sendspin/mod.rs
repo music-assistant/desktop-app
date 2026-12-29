@@ -25,7 +25,7 @@ use tokio::sync::mpsc;
 use volume_control::{VolumeController, VolumeSample, VolumeTarget};
 
 use futures_util::{SinkExt, StreamExt};
-use tokio_tungstenite::{connect_async, tungstenite::protocol::Message as WsMessage};
+use tokio_tungstenite::tungstenite::protocol::Message as WsMessage;
 
 use base64::prelude::{Engine as _, BASE64_STANDARD};
 use sendspin::audio::decode::{Decoder, FlacDecoder, OpusDecoder, PcmDecoder};
@@ -736,9 +736,7 @@ async fn run_client(
         config.server_url,
         player_id
     );
-    let (ws_stream, _response) = connect_async(&config.server_url)
-        .await
-        .map_err(|e| format!("WebSocket connection failed: {}", e))?;
+    let ws_stream = crate::http_client::connect_websocket(&config.server_url).await?;
     log::debug!("[Sendspin] WebSocket connected; authenticating");
 
     let (mut ws_tx, mut ws_rx) = ws_stream.split();

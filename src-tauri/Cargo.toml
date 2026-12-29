@@ -48,8 +48,10 @@ parking_lot = "0.12"
 png = "0.17"
 sendspin = "0.4.0"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
-tokio-tungstenite = { version = "0.29", features = ["native-tls"] }
-ureq = { version = "3.4", features = ["platform-verifier"] }
+tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
+ureq = { version = "3.5", default-features = false, features = ["gzip", "rustls-no-provider", "platform-verifier"] }
+rustls = "0.23.35"
+rustls-platform-verifier = "0.7"
 uuid = { version = "1", features = ["v4"] }
 
 # System media controls (Now Playing integration).
