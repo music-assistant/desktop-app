@@ -175,6 +175,10 @@
       "volume_hardware_only": "Hardware only",
       "volume_software_only": "Software only"
     },
+    "sign_in_return": {
+      "message": "Go back to the Music Assistant app to finish signing in. You can close this tab.",
+      "title": "Continue in Music Assistant"
+    },
     "tray": {
       "check_for_updates": "Check for updates",
       "discord_rich_presence": "Discord Rich Presence",

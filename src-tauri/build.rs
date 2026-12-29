@@ -24,6 +24,7 @@ fn main() {
             "get_now_playing",
             "update_now_playing",
             "complete_applescript_volume",
+            "complete_applescript_playlist",
             "start_desktop_services",
             "start_discord_rpc",
             "start_rpc",
@@ -43,6 +44,10 @@ fn main() {
             "list_audio_inputs",
             "start_room_correction_capture",
             "stop_room_correction_capture",
+            "start_sign_in_listener",
+            "open_sign_in_page",
+            "wait_for_sign_in_return",
+            "stop_sign_in_listener",
         ]),
     ))
     .expect("failed to run tauri-build");

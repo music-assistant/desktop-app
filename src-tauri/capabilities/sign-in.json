@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "sign-in-capability",
+  "description": "Lets the server page in the app window sign in through the system browser",
+  "windows": ["main", "launcher"],
+  "local": false,
+  "permissions": [
+    "allow-start-sign-in-listener",
+    "allow-open-sign-in-page",
+    "allow-wait-for-sign-in-return",
+    "allow-stop-sign-in-listener"
+  ],
+  "remote": {
+    "urls": ["http://*:*", "https://*:*"]
+  }
+}
