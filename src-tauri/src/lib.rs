@@ -1959,6 +1959,7 @@ fn enable_back_forward_navigation_gestures(window: &tauri::WebviewWindow) {
 fn enable_back_forward_navigation_gestures(_window: &tauri::WebviewWindow) {}
 
 pub fn run() {
+    http_client::init_tls();
     #[cfg(target_os = "linux")]
     let early_graphics = linux_graphics::before_gtk();
 
