@@ -3,6 +3,7 @@
 //! Streams one channel of an audio input to the server's capture route as
 //! s24le mono frames, for as long as the session wants audio.
 
+use crate::http_client::connect_websocket;
 use crate::sendspin::devices::device_identity;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
@@ -15,7 +16,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Message as WsMessage};
-use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 const CAPTURE_ROUTE: &str = "/room_correction/capture";
 const MAX_SAMPLE_RATE: u32 = 48000;
@@ -190,7 +191,7 @@ async fn connect(
         tokio::task::spawn_blocking(move || build_input(&device_id, channel, frames_tx, errors_tx))
             .await
             .map_err(|e| format!("Could not open the audio input: {e}"))??;
-    let (mut ws, _response) = tokio::time::timeout(HANDSHAKE_TIMEOUT, connect_async(url))
+    let mut ws = tokio::time::timeout(HANDSHAKE_TIMEOUT, connect_websocket(url))
         .await
         .map_err(|_| "Timed out connecting to the server".to_string())?
         .map_err(|e| format!("Could not connect to the server: {e}"))?;
