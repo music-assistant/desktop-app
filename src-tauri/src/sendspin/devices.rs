@@ -269,9 +269,10 @@ pub fn resolve_output_device(device_id: Option<&str>) -> Result<cpal::Device, St
     Ok(device)
 }
 
-/// Stable identifier for a resolved output device, or `None` if the backend
+/// Stable identifier for a resolved audio device, or `None` if the backend
 /// cannot provide one. Used to tell whether an already-open output stream is
-/// still bound to the device a new stream would resolve to.
+/// still bound to the device a new stream would resolve to, and to find an
+/// audio input by its id.
 pub fn device_identity(device: &cpal::Device) -> Option<String> {
     device.id().ok().map(|id| id.to_string())
 }

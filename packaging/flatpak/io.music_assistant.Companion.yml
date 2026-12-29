@@ -20,7 +20,7 @@ finish-args:
   # Music Assistant server access, Sendspin WebSocket audio, and mDNS.
   - --share=network
 
-  # Native audio playback via CPAL/PulseAudio.
+  # Native audio playback and room correction recording via CPAL/PulseAudio.
   - --socket=pulseaudio
 
   # System tray / StatusNotifier integration.
