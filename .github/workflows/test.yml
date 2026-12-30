@@ -71,6 +71,13 @@ jobs:
     with:
       upload_release_assets: false
 
+  build-msix:
+    needs: lint
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-msix.yml
+
   approve-fork-build:
     needs: lint
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
@@ -91,3 +98,10 @@ jobs:
     uses: ./.github/workflows/build-packages.yml
     with:
       upload_release_assets: false
+
+  build-msix-fork-approved:
+    needs: approve-fork-build
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-msix.yml

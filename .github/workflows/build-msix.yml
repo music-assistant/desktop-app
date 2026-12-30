@@ -1,0 +1,155 @@
+name: Build MSIX
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to build (e.g., 0.4.4). Empty for non-release CI builds."
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: build-msix-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Normalize version inputs
+        id: version
+        shell: bash
+        run: |
+          RAW_TAG="${{ inputs.tag }}"
+          if [ -n "$RAW_TAG" ]; then
+            VERSION="${RAW_TAG#v}"
+          else
+            VERSION=""
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  stage:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x86_64-msix
+            platform: windows-latest
+            rust_target: x86_64-pc-windows-msvc
+            asset_arch: x64
+          - name: windows-aarch64-msix
+            platform: windows-11-arm
+            rust_target: aarch64-pc-windows-msvc
+            asset_arch: arm64
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        if: needs.prepare.outputs.version != ''
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "lts/*"
+
+      - name: Apply release version
+        if: needs.prepare.outputs.version != ''
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          node <<'JS'
+          const fs = require("fs");
+          const version = process.env.RELEASE_VERSION;
+
+          for (const path of ["package.json", "src-tauri/tauri.conf.json"]) {
+            const data = JSON.parse(fs.readFileSync(path, "utf8"));
+            data.version = version;
+            fs.writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`);
+          }
+          JS
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.rust_target }}
+
+      - name: Setup Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "./src-tauri -> target"
+
+      - name: Stage MSIX payload and symbols
+        shell: pwsh
+        env:
+          MSIX_PACKAGE_IDENTITY_NAME: ${{ vars.MSIX_PACKAGE_IDENTITY_NAME }}
+        run: |
+          $stageArgs = @{
+            Arch      = '${{ matrix.asset_arch }}'
+            OutputDir = 'packaging/msix/out'
+          }
+          if ('${{ needs.prepare.outputs.version }}') {
+            $stageArgs.Version = '${{ needs.prepare.outputs.version }}'
+          }
+          & packaging/msix/stage-msix.ps1 @stageArgs
+
+      - name: Upload MSIX staging artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: msix-stage-${{ matrix.asset_arch }}
+          path: |
+            packaging/msix/out/staging/${{ matrix.asset_arch }}
+            packaging/msix/out/symbols/*.appxsym
+          retention-days: 7
+
+  bundle:
+    name: windows-msix-bundle
+    needs: [prepare, stage]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup WinApp CLI
+        uses: microsoft/setup-WinAppCli@9288bd0729bd3f71e2ed1b9eb247dc91470b824e # v0.3.0
+
+      - name: Download MSIX staging artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: msix-stage-*
+          path: packaging/msix/out
+          merge-multiple: true
+
+      - name: Build and verify Store .msixupload
+        shell: pwsh
+        env:
+          MSIX_PACKAGE_IDENTITY_NAME: ${{ vars.MSIX_PACKAGE_IDENTITY_NAME }}
+          MSIX_PACKAGE_PUBLISHER: ${{ vars.MSIX_PACKAGE_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}
+          MSIX_DISPLAY_NAME: ${{ vars.MSIX_DISPLAY_NAME }}
+          MSIX_PHONE_PRODUCT_ID: ${{ vars.MSIX_PHONE_PRODUCT_ID }}
+          MSIX_PHONE_PUBLISHER_ID: ${{ vars.MSIX_PHONE_PUBLISHER_ID }}
+        run: |
+          $symFiles = @(Get-ChildItem -LiteralPath 'packaging/msix/out/symbols' -Filter '*.appxsym' -File | Sort-Object Name | ForEach-Object { $_.FullName })
+          $bundleArgs = @{
+            StagingDirs = @('packaging/msix/out/staging/x64', 'packaging/msix/out/staging/arm64')
+            SymbolFiles = $symFiles
+            OutputDir   = 'packaging/msix/out'
+          }
+          if ('${{ needs.prepare.outputs.version }}') {
+            $bundleArgs.Version = '${{ needs.prepare.outputs.version }}'
+          }
+          & packaging/msix/build-msixupload.ps1 @bundleArgs
+
+      - name: Upload Store .msixupload workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-msixupload
+          path: packaging/msix/out/*.msixupload
+          retention-days: 14

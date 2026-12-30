@@ -35,8 +35,8 @@
       }
 
       body {
-        font-family:
-          -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, sans-serif;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu,
+          sans-serif;
         background: var(--bg-primary);
         color: var(--text-primary);
         padding: 28px;
@@ -119,6 +119,14 @@
         color: var(--text-secondary);
         margin-top: 3px;
         line-height: 1.4;
+      }
+
+      .setting-label .setting-notice {
+        color: var(--text-primary);
+        font-weight: 500;
+        border-left: 3px solid var(--text-secondary);
+        padding-left: 8px;
+        margin-top: 6px;
       }
 
       /* Visually-hidden class for checkbox inputs and live regions */
@@ -409,6 +417,7 @@
             <small id="desc-autostart" data-i18n="desktop.settings.launch_at_login_description">
               Automatically start when you log in to your computer
             </small>
+            <small id="autostart-error" class="setting-notice" hidden></small>
           </div>
           <input
             type="checkbox"
@@ -1125,6 +1134,7 @@
           document.getElementById("minimized-toggle").checked = settings.start_minimized === true;
           document.getElementById("close-to-tray-toggle").checked = settings.close_to_tray === true;
           document.getElementById("autostart-toggle").checked = settings.autostart === true;
+          setAutostartNotice(null);
           document.getElementById("tray-toggle").checked = settings.show_tray_icon !== false;
           document.getElementById("dock-visibility-toggle").checked =
             settings.hide_dock_icon_when_hidden !== false;
@@ -1330,10 +1340,67 @@
         );
       }
 
+      const AUTOSTART_ERROR_KEYS = {
+        autostart_disabled_by_user: "desktop.settings.launch_at_login_disabled_by_user",
+        autostart_disabled_by_policy: "desktop.settings.launch_at_login_disabled_by_policy",
+        autostart_enabled_by_policy: "desktop.settings.launch_at_login_enabled_by_policy",
+      };
+
+      function autostartErrorKey(error) {
+        const raw =
+          typeof error === "string"
+            ? error
+            : error && typeof error.message === "string"
+              ? error.message
+              : "";
+        const code = raw.trim();
+        return Object.prototype.hasOwnProperty.call(AUTOSTART_ERROR_KEYS, code)
+          ? AUTOSTART_ERROR_KEYS[code]
+          : null;
+      }
+
+      function setAutostartNotice(translationKey) {
+        const toggle = document.getElementById("autostart-toggle");
+        const notice = document.getElementById("autostart-error");
+        if (!notice) return;
+        if (translationKey) {
+          notice.dataset.i18n = translationKey;
+          notice.textContent = t(translationKey);
+          notice.hidden = false;
+          if (toggle) toggle.setAttribute("aria-describedby", "desc-autostart autostart-error");
+        } else {
+          delete notice.dataset.i18n;
+          notice.textContent = "";
+          notice.hidden = true;
+          if (toggle) toggle.setAttribute("aria-describedby", "desc-autostart");
+        }
+      }
+
       async function toggleAutostart() {
         const toggle = document.getElementById("autostart-toggle");
         const enabled = toggle.checked;
-        if (!(await saveBooleanSetting(toggle, "autostart"))) return;
+        const mutation = beginSettingMutation("autostart");
+        setAutostartNotice(null);
+        try {
+          await invoke("set_setting", { key: "autostart", value: enabled });
+          if (!isCurrentSettingMutation(mutation)) return;
+        } catch (error) {
+          const isCurrent = isCurrentSettingMutation(mutation);
+          if (isCurrent) {
+            toggle.checked = !enabled;
+          }
+          const errorKey = autostartErrorKey(error);
+          if (errorKey) {
+            console.error("[Settings] Failed to update autostart:", redactDiagnostic(error));
+            if (isCurrent) {
+              setAutostartNotice(errorKey);
+              announceSettingChange(t(errorKey));
+            }
+            return;
+          }
+          reportSettingSaveFailure(error);
+          return;
+        }
         announceSettingChange(
           t(
             "desktop.settings.setting_changed",

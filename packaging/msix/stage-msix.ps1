@@ -94,11 +94,20 @@ $rustTarget = if ($Arch -eq 'arm64') { 'aarch64-pc-windows-msvc' } else { 'x86_6
 if (-not $SkipBuild) {
     $previousDistribution = $env:MUSIC_ASSISTANT_DISTRIBUTION
     $previousDebug = $env:CARGO_PROFILE_RELEASE_DEBUG
-    $previousRustFlags = $env:RUSTFLAGS
+    $previousEncodedRustFlags = $env:CARGO_ENCODED_RUSTFLAGS
 
     try {
         $env:MUSIC_ASSISTANT_DISTRIBUTION = 'msix'
         $env:CARGO_PROFILE_RELEASE_DEBUG = 'full'
+
+        $separator = [string][char]0x1F
+        $existingFlags = @()
+        if ($previousEncodedRustFlags) {
+            $existingFlags = @($previousEncodedRustFlags.Split([char]0x1F) | Where-Object { $_ -ne '' })
+        }
+        elseif ($env:RUSTFLAGS) {
+            $existingFlags = @($env:RUSTFLAGS -split '\s+' | Where-Object { $_ -ne '' })
+        }
 
         $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
         $extraFlags = @(
@@ -108,7 +117,7 @@ if (-not $SkipBuild) {
             '-C'
             'link-arg=/PDBALTPATH:%_PDB%'
         )
-        $env:RUSTFLAGS = (($previousRustFlags, ($extraFlags -join ' ')) | Where-Object { $_ }) -join ' '
+        $env:CARGO_ENCODED_RUSTFLAGS = (@($existingFlags) + @($extraFlags)) -join $separator
 
         Write-Host "Building Music Assistant ($Arch / $rustTarget) for MSIX v$msixVersion..."
         Push-Location $repoRoot
@@ -125,7 +134,7 @@ if (-not $SkipBuild) {
     finally {
         if ($null -eq $previousDistribution) { Remove-Item Env:\MUSIC_ASSISTANT_DISTRIBUTION -ErrorAction SilentlyContinue } else { $env:MUSIC_ASSISTANT_DISTRIBUTION = $previousDistribution }
         if ($null -eq $previousDebug) { Remove-Item Env:\CARGO_PROFILE_RELEASE_DEBUG -ErrorAction SilentlyContinue } else { $env:CARGO_PROFILE_RELEASE_DEBUG = $previousDebug }
-        if ($null -eq $previousRustFlags) { Remove-Item Env:\RUSTFLAGS -ErrorAction SilentlyContinue } else { $env:RUSTFLAGS = $previousRustFlags }
+        if ($null -eq $previousEncodedRustFlags) { Remove-Item Env:\CARGO_ENCODED_RUSTFLAGS -ErrorAction SilentlyContinue } else { $env:CARGO_ENCODED_RUSTFLAGS = $previousEncodedRustFlags }
     }
 }
 

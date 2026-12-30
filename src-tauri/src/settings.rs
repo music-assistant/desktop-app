@@ -798,6 +798,15 @@ pub fn set_int_setting(key: &str, value: i32) -> Result<(), String> {
 #[cfg(target_os = "windows")]
 const MSIX_STARTUP_TASK_ID: &str = "MusicAssistantStartup";
 
+/// Stable error codes returned to the settings UI when Windows prevents changing
+/// an MSIX `StartupTask` state so the UI can show localized guidance.
+#[cfg(target_os = "windows")]
+const AUTOSTART_DISABLED_BY_USER: &str = "autostart_disabled_by_user";
+#[cfg(target_os = "windows")]
+const AUTOSTART_DISABLED_BY_POLICY: &str = "autostart_disabled_by_policy";
+#[cfg(target_os = "windows")]
+const AUTOSTART_ENABLED_BY_POLICY: &str = "autostart_enabled_by_policy";
+
 #[cfg(target_os = "windows")]
 pub(crate) fn msix_autostart_enabled() -> Option<bool> {
     use windows::core::HSTRING;
@@ -825,6 +834,33 @@ pub(crate) fn msix_autostart_enabled() -> Option<bool> {
 }
 
 #[cfg(target_os = "windows")]
+fn msix_enable_error_for_state(
+    state: windows::ApplicationModel::StartupTaskState,
+) -> Result<(), &'static str> {
+    use windows::ApplicationModel::StartupTaskState;
+
+    match state {
+        StartupTaskState::Enabled | StartupTaskState::EnabledByPolicy => Ok(()),
+        StartupTaskState::DisabledByUser => {
+            log::warn!(
+                "[Settings] Launch at login is disabled in Windows Settings (DisabledByUser)."
+            );
+            Err(AUTOSTART_DISABLED_BY_USER)
+        }
+        StartupTaskState::DisabledByPolicy => {
+            log::warn!(
+                "[Settings] Launch at login is disabled by system policy (DisabledByPolicy)."
+            );
+            Err(AUTOSTART_DISABLED_BY_POLICY)
+        }
+        _ => {
+            log::warn!("[Settings] Windows did not enable the startup task (state={state:?}).");
+            Err("Windows did not enable the startup task.")
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn set_msix_autostart(enabled: bool) -> Result<(), String> {
     use windows::core::HSTRING;
     use windows::ApplicationModel::{StartupTask, StartupTaskState};
@@ -838,35 +874,26 @@ fn set_msix_autostart(enabled: bool) -> Result<(), String> {
 
     if enabled {
         match state {
-            StartupTaskState::Enabled | StartupTaskState::EnabledByPolicy => Ok(()),
-            StartupTaskState::DisabledByUser => Err(
-                "Launch at login is disabled in Windows Settings. Enable Music Assistant in Windows Settings > Apps > Startup."
-                    .to_string(),
-            ),
-            StartupTaskState::DisabledByPolicy => {
-                Err("Launch at login is disabled by system policy.".to_string())
+            StartupTaskState::Enabled
+            | StartupTaskState::EnabledByPolicy
+            | StartupTaskState::DisabledByUser
+            | StartupTaskState::DisabledByPolicy => {
+                msix_enable_error_for_state(state).map_err(str::to_string)
             }
             _ => {
                 let updated = task
                     .RequestEnableAsync()
                     .and_then(|op| op.get())
                     .map_err(|error| format!("Failed to enable MSIX startup task: {error}"))?;
-                match updated {
-                    StartupTaskState::Enabled | StartupTaskState::EnabledByPolicy => Ok(()),
-                    StartupTaskState::DisabledByUser => Err(
-                        "Launch at login was declined or disabled in Windows Settings."
-                            .to_string(),
-                    ),
-                    StartupTaskState::DisabledByPolicy => {
-                        Err("Launch at login is disabled by system policy.".to_string())
-                    }
-                    _ => Err("Windows did not enable the startup task.".to_string()),
-                }
+                msix_enable_error_for_state(updated).map_err(str::to_string)
             }
         }
     } else {
         if state == StartupTaskState::EnabledByPolicy {
-            return Err("Launch at login is enforced by system policy.".to_string());
+            log::warn!(
+                "[Settings] Launch at login is enforced by system policy (EnabledByPolicy)."
+            );
+            return Err(AUTOSTART_ENABLED_BY_POLICY.to_string());
         }
         task.Disable()
             .map_err(|error| format!("Failed to disable MSIX startup task: {error}"))?;
@@ -1437,5 +1464,29 @@ mod tests {
             "Expected error to contain 'Unknown int setting', got: {}",
             error_msg
         );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn msix_enable_error_codes_match_windows_startup_task_states() {
+        use windows::ApplicationModel::StartupTaskState;
+
+        assert_eq!(
+            msix_enable_error_for_state(StartupTaskState::Enabled),
+            Ok(())
+        );
+        assert_eq!(
+            msix_enable_error_for_state(StartupTaskState::EnabledByPolicy),
+            Ok(())
+        );
+        assert_eq!(
+            msix_enable_error_for_state(StartupTaskState::DisabledByUser),
+            Err(AUTOSTART_DISABLED_BY_USER)
+        );
+        assert_eq!(
+            msix_enable_error_for_state(StartupTaskState::DisabledByPolicy),
+            Err(AUTOSTART_DISABLED_BY_POLICY)
+        );
+        assert!(msix_enable_error_for_state(StartupTaskState::Disabled).is_err());
     }
 }

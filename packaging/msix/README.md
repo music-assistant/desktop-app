@@ -18,8 +18,8 @@ winget install Microsoft.winappcli --source winget
 The PNG icons under `packaging/msix/Assets/` are generated from `app-icon.png`:
 
 ```powershell
-pwsh -File packaging/msix/generate-assets.ps1
-pwsh -File packaging/msix/generate-assets.ps1 -Check
+& packaging/msix/generate-assets.ps1
+& packaging/msix/generate-assets.ps1 -Check
 ```
 
 ## Building locally
@@ -29,14 +29,14 @@ and release PDB symbols, disabling in-app self-updates and switching Launch at
 Login to a Windows `StartupTask`):
 
 ```powershell
-pwsh -File packaging/msix/stage-msix.ps1 -Arch x64 -Version 0.4.4
-pwsh -File packaging/msix/stage-msix.ps1 -Arch arm64 -Version 0.4.4
+& packaging/msix/stage-msix.ps1 -Arch x64 -Version 0.4.4
+& packaging/msix/stage-msix.ps1 -Arch arm64 -Version 0.4.4
 ```
 
 Pack and verify the unsigned Store `.msixbundle` and `.msixupload`:
 
 ```powershell
-pwsh -File packaging/msix/build-msixupload.ps1 `
+& packaging/msix/build-msixupload.ps1 `
   -StagingDirs packaging/msix/out/staging/x64,packaging/msix/out/staging/arm64 `
   -SymbolFiles (Get-ChildItem packaging/msix/out/symbols/*.appxsym).FullName `
   -Version 0.4.4
@@ -45,7 +45,7 @@ pwsh -File packaging/msix/build-msixupload.ps1 `
 For a single-architecture local test package:
 
 ```powershell
-pwsh -File packaging/msix/build-msixupload.ps1 `
+& packaging/msix/build-msixupload.ps1 `
   -StagingDirs packaging/msix/out/staging/x64 `
   -SymbolFiles (Get-ChildItem packaging/msix/out/symbols/*_x64.appxsym).FullName `
   -Version 0.4.4
@@ -71,7 +71,7 @@ GUIDs are still in use.
 
 ## CI output
 
-`.github/workflows/build-packages.yml` builds `x64` and `arm64` MSIX payloads
+`.github/workflows/build-msix.yml` builds `x64` and `arm64` MSIX payloads
 and bundles them into the `windows-msixupload` GitHub Actions workflow artifact
 (retained for 14 days). Because Store packages are unsigned (Partner Center
 signs them on ingestion), the `.msixupload` is kept as a workflow artifact and
