@@ -364,12 +364,15 @@ try {
                 if (-not $startupTask) {
                     throw "Manifest is missing MusicAssistantStartup desktop:StartupTask."
                 }
+
+                return [string]$identity.ProcessorArchitecture
             }
             finally {
                 $sliceZip.Dispose()
             }
         }
 
+        $expectedArches = @($detectedArches | Sort-Object) -join ','
         if ($isBundle) {
             $bundleZip = [System.IO.Compression.ZipFile]::OpenRead($packagePath)
             try {
@@ -377,10 +380,15 @@ try {
                 if ($sliceEntries.Count -ne $resolvedStagingDirs.Count) {
                     throw "Expected $($resolvedStagingDirs.Count) .msix slice(s) in bundle, found $($sliceEntries.Count)."
                 }
+                $actualSliceArches = @()
                 foreach ($entry in $sliceEntries) {
                     $extractedSlice = Join-Path $tempDir $entry.Name
                     [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $extractedSlice, $true)
-                    Test-MsixSlice -MsixFile $extractedSlice -ExpectedName $IdentityName -ExpectedPublisher $Publisher -ExpectedVersion $msixVersion
+                    $actualSliceArches += Test-MsixSlice -MsixFile $extractedSlice -ExpectedName $IdentityName -ExpectedPublisher $Publisher -ExpectedVersion $msixVersion
+                }
+                $actualArches = @($actualSliceArches | Sort-Object) -join ','
+                if ($actualArches -ne $expectedArches) {
+                    throw "Bundle slice architectures mismatch: expected [$expectedArches], got [$actualArches]."
                 }
             }
             finally {
@@ -388,7 +396,10 @@ try {
             }
         }
         else {
-            Test-MsixSlice -MsixFile $packagePath -ExpectedName $IdentityName -ExpectedPublisher $Publisher -ExpectedVersion $msixVersion
+            $actualArch = Test-MsixSlice -MsixFile $packagePath -ExpectedName $IdentityName -ExpectedPublisher $Publisher -ExpectedVersion $msixVersion
+            if ($actualArch -ne $expectedArches) {
+                throw "Package architecture mismatch: expected '$expectedArches', got '$actualArch'."
+            }
         }
 
         if ($uploadPath) {

@@ -113,18 +113,7 @@ if (-not $SkipBuild) {
         Write-Host "Building Music Assistant ($Arch / $rustTarget) for MSIX v$msixVersion..."
         Push-Location $repoRoot
         try {
-            $hasCargoTauri = $false
-            & cargo tauri --version *> $null
-            if ($LASTEXITCODE -eq 0) {
-                $hasCargoTauri = $true
-            }
-
-            if ($hasCargoTauri) {
-                & cargo tauri build --target $rustTarget --no-bundle
-            }
-            else {
-                & cargo build --manifest-path (Join-Path $tauriDir 'Cargo.toml') --release --locked --target $rustTarget
-            }
+            & cargo build --manifest-path (Join-Path $tauriDir 'Cargo.toml') --release --locked --target $rustTarget
             if ($LASTEXITCODE -ne 0) {
                 throw "Release build failed for $rustTarget with exit code $LASTEXITCODE."
             }
@@ -141,23 +130,14 @@ if (-not $SkipBuild) {
 }
 
 $releaseDir = Join-Path $tauriDir "target\$rustTarget\release"
-$exeCandidates = @(
-    (Join-Path $releaseDir 'music-assistant-companion.exe'),
-    (Join-Path $releaseDir 'music-assistant.exe')
-)
-$exePath = $exeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-if (-not $exePath) {
-    throw "Built executable not found in $releaseDir (checked music-assistant-companion.exe and music-assistant.exe)."
+$exePath = Join-Path $releaseDir 'music-assistant.exe'
+if (-not (Test-Path -LiteralPath $exePath)) {
+    throw "Built executable not found: $exePath"
 }
 
-$pdbCandidates = @(
-    (Join-Path $releaseDir 'music_assistant.pdb'),
-    (Join-Path $releaseDir 'music_assistant_companion.pdb'),
-    (Join-Path $releaseDir 'music-assistant-companion.pdb')
-)
-$pdbPath = $pdbCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-if (-not $pdbPath) {
-    throw "Matching PDB symbol file not found in $releaseDir. Ensure release debug info is enabled."
+$pdbPath = Join-Path $releaseDir 'music_assistant.pdb'
+if (-not (Test-Path -LiteralPath $pdbPath)) {
+    throw "Matching PDB symbol file not found: $pdbPath. Ensure release debug info is enabled."
 }
 
 $stagingDir = Join-Path $OutputDir "staging\$Arch"

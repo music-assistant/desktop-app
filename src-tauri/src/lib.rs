@@ -1658,7 +1658,7 @@ async fn discover_servers(timeout_secs: Option<u64>) -> Result<Vec<DiscoveredSer
 }
 
 /// Get all settings (with actual runtime state for some fields)
-#[tauri::command]
+#[tauri::command(async)]
 fn get_settings() -> serde_json::Value {
     let mut s = settings::get_settings();
     // Override with actual runtime state

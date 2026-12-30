@@ -240,6 +240,7 @@ jobs:
           workspaces: "./src-tauri -> target"
 
       - name: Install frontend dependencies
+        if: matrix.package != 'msix'
         run: yarn install --frozen-lockfile
 
       - name: Pin linuxdeploy for AppImage EGL fix
@@ -264,6 +265,7 @@ jobs:
           chmod +x "$TAURI_TOOLKIT_PATH/linuxdeploy-${ARCH}.AppImage"
 
       - name: Install tauri-cli
+        if: matrix.package != 'msix'
         shell: bash
         run: cargo install tauri-cli --locked --version 2.12.4
 
