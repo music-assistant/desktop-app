@@ -77,15 +77,17 @@ and bundles them into the `windows-msixupload` GitHub Actions workflow artifact
 signs them on ingestion), the `.msixupload` is kept as a workflow artifact and
 is not attached to GitHub Releases.
 
-## Local sideload & WACK testing
+## Local registration & WACK testing
 
-On Windows 11 with Developer Mode enabled, you can sideload an unsigned single-arch
-`.msix` for testing:
+On Windows 11 with Developer Mode enabled, extract the built `.msix` and
+register it locally without signing:
 
 ```powershell
-Add-AppxPackage -AllowUnsigned packaging/msix/out/<package>.msix
+Expand-Archive packaging/msix/out/<package>.msix -DestinationPath packaging/msix/out/unpacked-x64 -Force
+Remove-Item packaging/msix/out/unpacked-x64/AppxBlockMap.xml, packaging/msix/out/unpacked-x64/'[Content_Types].xml' -ErrorAction SilentlyContinue
+Add-AppxPackage -Register packaging/msix/out/unpacked-x64/AppxManifest.xml
 ```
 
-Or sign a local test build with a temporary dev certificate (`winapp cert generate`)
-and run the Windows App Certification Kit (`AppCertKit`) before uploading to
-Partner Center.
+To test signed `.msix` installation or run the Windows App Certification Kit
+(`AppCertKit`) before uploading to Partner Center, sign a local test build with
+a temporary dev certificate (`winapp cert generate --install-cert`).
