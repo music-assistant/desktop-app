@@ -161,7 +161,41 @@ if ($hasPlaceholderIdentity) {
     Write-Warning $msg
 }
 
+function Get-PeArchitecture {
+    param([Parameter(Mandatory)][string]$ExePath)
+
+    $stream = [System.IO.File]::OpenRead($ExePath)
+    try {
+        $reader = New-Object System.IO.BinaryReader($stream)
+        try {
+            if ($reader.ReadUInt16() -ne 0x5A4D) {
+                throw "File is not a valid PE executable (missing MZ header): $ExePath"
+            }
+            $stream.Seek(0x3C, [System.IO.SeekOrigin]::Begin) | Out-Null
+            $peOffset = $reader.ReadInt32()
+            $stream.Seek($peOffset, [System.IO.SeekOrigin]::Begin) | Out-Null
+            if ($reader.ReadUInt32() -ne 0x00004550) {
+                throw "File is not a valid PE executable (missing PE signature): $ExePath"
+            }
+            $machine = $reader.ReadUInt16()
+            switch ($machine) {
+                0x8664 { return 'x64' }
+                0xAA64 { return 'arm64' }
+                0x014C { return 'x86' }
+                default { throw ("Unsupported PE machine type 0x{0:X4} in {1}" -f $machine, $ExePath) }
+            }
+        }
+        finally {
+            $reader.Dispose()
+        }
+    }
+    finally {
+        $stream.Dispose()
+    }
+}
+
 $resolvedStagingDirs = @()
+$detectedArches = @()
 foreach ($dir in $StagingDirs) {
     $resolved = (Resolve-Path -LiteralPath $dir).Path
     foreach ($requiredFile in @('music-assistant-companion.exe', 'resources\translations\en.json', 'Assets\StoreLogo.png')) {
@@ -169,7 +203,12 @@ foreach ($dir in $StagingDirs) {
             throw "Staged directory '$resolved' is missing required file '$requiredFile'."
         }
     }
+    $detectedArches += Get-PeArchitecture -ExePath (Join-Path $resolved 'music-assistant-companion.exe')
     $resolvedStagingDirs += $resolved
+}
+
+if (@($detectedArches | Select-Object -Unique).Count -ne $detectedArches.Count) {
+    throw "Duplicate architecture detected across StagingDirs: $($detectedArches -join ', ')"
 }
 
 $resolvedSymbolFiles = @()
@@ -192,12 +231,16 @@ $tempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ma-msix-" + [Guid]::New
 New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 
 try {
+    $isBundle = $resolvedStagingDirs.Count -ge 2
+    $manifestArch = if ($isBundle) { 'neutral' } else { $detectedArches[0] }
+
     $renderedManifestPath = Join-Path $tempDir 'Package.appxmanifest'
     $templateContent = Get-Content -LiteralPath $ManifestTemplate -Raw
     $replacements = @{
         '__PACKAGE_IDENTITY_NAME__'  = [System.Security.SecurityElement]::Escape($IdentityName)
         '__PACKAGE_PUBLISHER__'      = [System.Security.SecurityElement]::Escape($Publisher)
         '__PACKAGE_VERSION__'        = [System.Security.SecurityElement]::Escape($msixVersion)
+        '__PROCESSOR_ARCHITECTURE__' = [System.Security.SecurityElement]::Escape($manifestArch)
         '__PHONE_PRODUCT_ID__'       = [System.Security.SecurityElement]::Escape($PhoneProductId)
         '__PHONE_PUBLISHER_ID__'     = [System.Security.SecurityElement]::Escape($PhonePublisherId)
         '__DISPLAY_NAME__'           = [System.Security.SecurityElement]::Escape($DisplayName)
@@ -213,9 +256,8 @@ try {
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($renderedManifestPath, $templateContent, $utf8NoBom)
 
-    $isBundle = $resolvedStagingDirs.Count -ge 2
     $packageExt = if ($isBundle) { '.msixbundle' } else { '.msix' }
-    $packageSuffix = if ($isBundle) { 'x64_arm64' } else { Split-Path -Leaf $resolvedStagingDirs[0] }
+    $packageSuffix = if ($isBundle) { ($detectedArches | Sort-Object) -join '_' } else { $detectedArches[0] }
     $packagePath = Join-Path $OutputDir "${IdentityName}_${msixVersion}_${packageSuffix}${packageExt}"
     if (Test-Path -LiteralPath $packagePath) {
         Remove-Item -LiteralPath $packagePath -Force

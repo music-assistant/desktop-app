@@ -12,7 +12,7 @@
     Name="__PACKAGE_IDENTITY_NAME__"
     Publisher="__PACKAGE_PUBLISHER__"
     Version="__PACKAGE_VERSION__"
-    ProcessorArchitecture="neutral" />
+    ProcessorArchitecture="__PROCESSOR_ARCHITECTURE__" />
   <mp:PhoneIdentity
     PhoneProductId="__PHONE_PRODUCT_ID__"
     PhonePublisherId="__PHONE_PUBLISHER_ID__" />
