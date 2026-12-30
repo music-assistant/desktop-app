@@ -57,6 +57,14 @@ jobs:
       upload_release_assets: true
     secrets: inherit
 
+  build-msix:
+    needs: ensure-release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build-msix.yml
+    with:
+      tag: ${{ inputs.tag }}
+
   update-homebrew:
     name: Update Homebrew tap
     needs: build

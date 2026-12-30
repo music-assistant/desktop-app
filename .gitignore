@@ -7,3 +7,5 @@
 /packaging/flatpak/repo
 /packaging/flatpak/*.flatpak
 /*.flatpak
+/packaging/msix/out
+

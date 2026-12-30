@@ -495,3 +495,112 @@ for (const missingDescription of [false, true]) {
     );
   });
 }
+
+function autostartControls(invoke) {
+  const attributes = { "aria-describedby": "desc-autostart" };
+  const toggle = {
+    checked: false,
+    setAttribute(name, value) {
+      attributes[name] = value;
+    },
+    getAttribute(name) {
+      return attributes[name];
+    },
+  };
+  const notice = { hidden: true, textContent: "", dataset: {} };
+  const genericErrors = [];
+  const loggedErrors = [];
+  const announcements = [];
+  const context = vm.createContext({
+    document: {
+      getElementById(id) {
+        if (id === "autostart-toggle") return toggle;
+        if (id === "autostart-error") return notice;
+        return null;
+      },
+    },
+    invoke,
+    beginSettingMutation: () => 1,
+    isCurrentSettingMutation: () => true,
+    reportSettingSaveFailure: (error) => genericErrors.push(error),
+    announceSettingChange: (message) => announcements.push(message),
+    console: { error: (...args) => loggedErrors.push(args) },
+    t: (key, ...args) => {
+      const leaf = key.split(".").at(-1);
+      let text = messages[leaf] ?? key;
+      args.forEach((arg, idx) => {
+        text = text.replace(`{${idx}}`, arg);
+      });
+      return text;
+    },
+  });
+  vm.runInContext(logging, context);
+  const autoStart = html.indexOf("      const AUTOSTART_ERROR_KEYS = {");
+  const autoEnd = html.indexOf("      function updateDockVisibilityAvailability() {", autoStart);
+  const saveStart = html.indexOf("      async function saveBooleanSetting(");
+  const saveEnd = html.indexOf("      function updateTraceLoggingVisibility(", saveStart);
+  assert.ok(autoStart !== -1 && autoEnd > autoStart);
+  assert.ok(saveStart !== -1 && saveEnd > saveStart);
+  vm.runInContext(html.slice(autoStart, autoEnd), context);
+  vm.runInContext(html.slice(saveStart, saveEnd), context);
+  return { context, toggle, notice, genericErrors, loggedErrors, announcements };
+}
+
+test("autostart Windows startup restrictions show localized inline guidance and wire aria-describedby", async () => {
+  const cases = [
+    {
+      code: "autostart_disabled_by_user",
+      attemptedChecked: true,
+      expectedChecked: false,
+      expectedMessage: messages.launch_at_login_disabled_by_user,
+    },
+    {
+      code: "autostart_disabled_by_policy",
+      attemptedChecked: true,
+      expectedChecked: false,
+      expectedMessage: messages.launch_at_login_disabled_by_policy,
+    },
+    {
+      code: "autostart_enabled_by_policy",
+      attemptedChecked: false,
+      expectedChecked: true,
+      expectedMessage: messages.launch_at_login_enabled_by_policy,
+    },
+  ];
+
+  for (const testCase of cases) {
+    let nextError = testCase.code;
+    const h = autostartControls(async () => {
+      if (nextError) throw nextError;
+    });
+    h.toggle.checked = testCase.attemptedChecked;
+    await h.context.toggleAutostart();
+
+    assert.equal(h.toggle.checked, testCase.expectedChecked);
+    assert.equal(h.notice.hidden, false);
+    assert.equal(h.notice.textContent, testCase.expectedMessage);
+    assert.equal(h.toggle.getAttribute("aria-describedby"), "desc-autostart autostart-error");
+    assert.deepEqual(h.announcements, [testCase.expectedMessage]);
+    assert.equal(h.genericErrors.length, 0);
+
+    // A subsequent successful toggle clears the inline notice and restores aria-describedby.
+    nextError = null;
+    h.toggle.checked = true;
+    await h.context.toggleAutostart();
+    assert.equal(h.notice.hidden, true);
+    assert.equal(h.notice.textContent, "");
+    assert.equal(h.toggle.getAttribute("aria-describedby"), "desc-autostart");
+  }
+});
+
+test("unknown autostart save failure falls back to generic save failure reporting", async () => {
+  const h = autostartControls(async () => {
+    throw new Error("Disk full");
+  });
+  h.toggle.checked = true;
+  await h.context.toggleAutostart();
+  assert.equal(h.toggle.checked, false);
+  assert.equal(h.notice.hidden, true);
+  assert.equal(h.toggle.getAttribute("aria-describedby"), "desc-autostart");
+  assert.equal(h.genericErrors.length, 1);
+});

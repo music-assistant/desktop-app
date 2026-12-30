@@ -169,6 +169,7 @@ fn get_app_version(app: tauri::AppHandle) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Distribution {
     Native,
+    Msix,
     AppImage,
     Deb,
     Rpm,
@@ -176,8 +177,9 @@ enum Distribution {
     UnknownLinux,
 }
 
-fn distribution() -> Distribution {
-    match option_env!("MUSIC_ASSISTANT_DISTRIBUTION") {
+fn distribution_from_env(value: Option<&str>) -> Distribution {
+    match value {
+        Some("msix") => Distribution::Msix,
         Some("appimage") => Distribution::AppImage,
         Some("deb") => Distribution::Deb,
         Some("rpm") => Distribution::Rpm,
@@ -197,6 +199,14 @@ fn distribution() -> Distribution {
             }
         }
     }
+}
+
+fn distribution() -> Distribution {
+    distribution_from_env(option_env!("MUSIC_ASSISTANT_DISTRIBUTION"))
+}
+
+pub(crate) fn is_msix_distribution() -> bool {
+    distribution() == Distribution::Msix
 }
 
 const RELEASES_URL: &str = "https://github.com/music-assistant/desktop-app/releases/latest";
@@ -421,6 +431,9 @@ enum UpdateCheckResult {
 
 impl UpdateCheckMode {
     fn should_check(self, distribution: Distribution) -> bool {
+        if distribution == Distribution::Msix {
+            return false;
+        }
         matches!(distribution, Distribution::Native | Distribution::AppImage)
             || matches!(self, Self::Manual)
     }
@@ -1645,12 +1658,18 @@ async fn discover_servers(timeout_secs: Option<u64>) -> Result<Vec<DiscoveredSer
 }
 
 /// Get all settings (with actual runtime state for some fields)
-#[tauri::command]
+#[tauri::command(async)]
 fn get_settings() -> serde_json::Value {
     let mut s = settings::get_settings();
     // Override with actual runtime state
     s.discord_rpc_enabled = DISCORD_RPC_ENABLED.load(std::sync::atomic::Ordering::SeqCst);
     s.sendspin_enabled = sendspin::is_enabled();
+    #[cfg(target_os = "windows")]
+    if is_msix_distribution() {
+        if let Some(enabled) = settings::msix_autostart_enabled() {
+            s.autostart = enabled;
+        }
+    }
     settings::public_settings(&s)
 }
 
@@ -2037,14 +2056,20 @@ pub fn run() {
             .build(),
     );
 
-    builder
+    builder = builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::AppleScript,
-            None,))
-        .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+            None,
+        ))
+        .plugin(tauri_plugin_clipboard_manager::init());
+
+    if !is_msix_distribution() {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+
+    builder
         .invoke_handler(tauri::generate_handler![
             is_companion_app,
             is_desktop_app,
@@ -2249,11 +2274,15 @@ pub fn run() {
             let separator3 = PredefinedMenuItem::separator(app)?;
             let settings =
                 MenuItemBuilder::with_id("settings", i18n::tr("desktop.tray.settings")).build(app)?;
-            let update = MenuItemBuilder::with_id(
-                "update",
-                i18n::tr("desktop.tray.check_for_updates"),
-            )
-            .build(app)?;
+            let update = (!is_msix_distribution())
+                .then(|| {
+                    MenuItemBuilder::with_id(
+                        "update",
+                        i18n::tr("desktop.tray.check_for_updates"),
+                    )
+                    .build(app)
+                })
+                .transpose()?;
             let relaunch =
                 MenuItemBuilder::with_id("relaunch", i18n::tr("desktop.tray.relaunch")).build(app)?;
             let open_log = MenuItemBuilder::with_id(
@@ -2289,29 +2318,27 @@ pub fn run() {
                 *item_guard = Some(discord_rpc_item.clone());
             }
 
-            let menu = MenuBuilder::new(app)
-                .items(&[
-                    &now_playing_item,
-                    &separator1,
-                    &play_pause,
-                    &prev_track,
-                    &next_track,
-                    &separator_playback,
-                    &show,
-                    &hide,
-                    &reload_interface,
-                    &switch_server,
-                    &separator2,
-                    &discord_rpc_item,
-                    &separator3,
-                    &settings,
-                    &update,
-                    &relaunch,
-                    &open_log,
-                    &about,
-                    &separator4,
-                    &quit,
-                ])
+            let mut menu_builder = MenuBuilder::new(app).items(&[
+                &now_playing_item,
+                &separator1,
+                &play_pause,
+                &prev_track,
+                &next_track,
+                &separator_playback,
+                &show,
+                &hide,
+                &reload_interface,
+                &switch_server,
+                &separator2,
+                &discord_rpc_item,
+                &separator3,
+                &settings,
+            ]);
+            if let Some(ref update) = update {
+                menu_builder = menu_builder.item(update);
+            }
+            let menu = menu_builder
+                .items(&[&relaunch, &open_log, &about, &separator4, &quit])
                 .build()?;
 
             let tray_icon = load_tray_icon();
@@ -2738,6 +2765,17 @@ mod tests {
             assert!(!UpdateCheckMode::Startup.should_check(distribution));
             assert!(UpdateCheckMode::Manual.should_check(distribution));
         }
+        assert!(!UpdateCheckMode::Startup.should_check(Distribution::Msix));
+        assert!(!UpdateCheckMode::Manual.should_check(Distribution::Msix));
+    }
+
+    #[test]
+    fn distribution_from_env_recognizes_msix() {
+        assert_eq!(distribution_from_env(Some("msix")), Distribution::Msix);
+        assert_eq!(
+            distribution_from_env(Some("flatpak")),
+            Distribution::Flatpak
+        );
     }
 
     #[test]
